@@ -11,20 +11,34 @@
 <html lang="fr">
 <head>
 <script>
-/* Noria API bridge: le frontend Pages utilise les fonctions hébergées sur Netlify. */
+/* Noria API bridge (auto) : les appels /.netlify/functions/* passent d'abord par Cloudflare Pages (functions/_middleware.js).
+   Si la passerelle ne répond pas (404, page HTML, erreur réseau), l'appel est refait directement sur Netlify, puis mémorisé pour la session. */
 (function(){
   var API_ORIGIN = "https://noria-education.netlify.app";
-  var USE_BRIDGE = false; /* false : Cloudflare Pages transmet lui-même /.netlify/functions/* à Netlify (functions/_middleware.js). Mettre true pour revenir à l'ancien pont. */
+  var USE_BRIDGE = true; /* true = direct Netlify d'abord ; false = Cloudflare d'abord (avec repli automatique dans les deux cas) */
   var nativeFetch = window.fetch.bind(window);
+  var directFirst = USE_BRIDGE;
+  function badGateway(r){
+    if(!r) return true;
+    var ct = (r.headers && r.headers.get && r.headers.get("content-type")) || "";
+    return r.status === 404 || r.status === 502 || r.status === 503 || /text\/html/i.test(ct);
+  }
   window.fetch = function(input, init){
     try {
-      var raw = (typeof input === "string" || input instanceof URL) ? String(input) : (input && input.url);
+      var raw = (typeof input === "string" || input instanceof URL) ? String(input) : null;
       if (raw) {
         var u = new URL(raw, window.location.href);
-        if (USE_BRIDGE && u.origin === window.location.origin && u.pathname.indexOf("/.netlify/functions/") === 0) {
-          u = new URL(u.pathname + u.search + u.hash, API_ORIGIN);
-          if (typeof input === "string" || input instanceof URL) input = u.toString();
-          else input = new Request(u.toString(), input);
+        if (u.origin === window.location.origin && u.pathname.indexOf("/.netlify/functions/") === 0) {
+          var same = u.pathname + u.search, alt = new URL(same + u.hash, API_ORIGIN).toString();
+          var first = directFirst ? alt : same, second = directFirst ? same : alt;
+          return nativeFetch(first, init).then(function(r){
+            if (badGateway(r)) {
+              return nativeFetch(second, init).then(function(r2){ if (!badGateway(r2)) directFirst = !directFirst; return badGateway(r2) ? r : r2; }, function(){ return r; });
+            }
+            return r;
+          }, function(err){
+            return nativeFetch(second, init).then(function(r2){ directFirst = !directFirst; return r2; }, function(){ throw err; });
+          });
         }
       }
     } catch (e) { console.warn("Noria API routing:", e); }
@@ -5596,6 +5610,10 @@ function renderAiVarTable(vars){const tbody=document.getElementById("aiVarTbody"
         <button type="button" class="btn btn-sm btn-secondary" onclick="assistantQuestionRapide('Explique-moi simplement la moyenne, la médiane et le mode avec un exemple.')">📊 Statistiques de base</button>
         <button type="button" class="btn btn-sm btn-secondary" onclick="assistantQuestionRapide('Aide-moi à choisir le test statistique adapté à mon objectif et à mes variables.')">🧪 Choisir un test</button>
         <button type="button" class="btn btn-sm btn-secondary" onclick="assistantQuestionRapide('Explique-moi comment construire un questionnaire fiable et éviter les biais.')">📝 Construire un questionnaire</button>
+        <button type="button" class="btn btn-sm btn-secondary" onclick="assistantQuestionRapide('Aide-moi à créer un questionnaire : pose-moi les questions utiles sur mon objectif, ma cible et mes variables.')">🆕 Créer un questionnaire</button>
+        <button type="button" class="btn btn-sm btn-secondary" onclick="assistantQuestionRapide('Aide-moi à choisir mes variables (types, modalités, nombre adapté à mon niveau) pour mon étude.')">🧩 Choisir mes variables</button>
+        <button type="button" class="btn btn-sm btn-secondary" onclick="assistantQuestionRapide('Améliore cette question de questionnaire (clarté, neutralité, modalités) : ')">✏️ Améliorer une question</button>
+        <button type="button" class="btn btn-sm btn-secondary" onclick="assistantQuestionRapide('Aide-moi à comprendre et interpréter mes résultats statistiques en termes simples.')">📈 M’aider à comprendre mes résultats</button>
       </div>
       <div class="noria-assistant-contact" style="font-size:.74rem;color:var(--muted);margin-bottom:10px;padding:8px 10px;border-left:3px solid var(--accent);background:var(--surface2);border-radius:0 8px 8px 0;">
         Besoin d’aide humaine ou d’un suivi ? <a href="mailto:noriastatistique@gmail.com" style="color:var(--accent)">noriastatistique@gmail.com</a> · <a href="https://chat.whatsapp.com/CnYyhbKLLwa8oOYlYhtml6?s=sh&p=a&iam=2" target="_blank" rel="noopener noreferrer" style="color:var(--accent)">Rejoindre le groupe WhatsApp</a>
@@ -8747,6 +8765,74 @@ Réponds en sections courtes: (1) reformulation du problème, (2) variable dépe
     document.addEventListener("visibilitychange",function(){if(!document.hidden)check(false,false)});
     window.addEventListener("online",function(){check(false,false)});
     setInterval(function(){if(!document.hidden)check(false,false)},10*60*1000);
+  }
+  if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",init);else init();
+})();
+</script>
+
+<style id="noria-bot-css">
+#noria-bot-fab{position:fixed;right:16px;bottom:calc(76px + env(safe-area-inset-bottom,0px));z-index:961;width:52px;height:52px;border:0;border-radius:50%;background:linear-gradient(135deg,#20c997,#0ea5a4);color:#04120c;font-size:1.5rem;box-shadow:0 8px 24px rgba(0,0,0,.35);cursor:pointer;display:none}
+#noria-bot-fab.on{display:block}
+#noria-bot{position:fixed;right:12px;bottom:calc(138px + env(safe-area-inset-bottom,0px));z-index:962;width:min(380px,calc(100vw - 24px));height:min(520px,calc(100vh - 170px));display:none;flex-direction:column;background:var(--surface,#fff);color:var(--text,#0f172a);border:1px solid var(--border,#cbd5e1);border-radius:16px;box-shadow:0 18px 50px rgba(0,0,0,.4);overflow:hidden;font-family:inherit}
+#noria-bot.open{display:flex}
+#noria-bot .nb-head{display:flex;justify-content:space-between;align-items:center;padding:12px 14px;background:linear-gradient(135deg,#20c997,#0ea5a4);color:#04120c;font-weight:800;font-size:.9rem}
+#noria-bot .nb-head button{border:0;background:transparent;font-size:1.1rem;cursor:pointer;color:#04120c}
+#noria-bot .nb-msgs{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:8px;font-size:.84rem}
+#noria-bot .nb-b{max-width:88%;padding:9px 12px;border-radius:12px;line-height:1.5;white-space:pre-wrap;word-break:break-word}
+#noria-bot .nb-bot{align-self:flex-start;background:var(--surface2,#e8f1fc)}
+#noria-bot .nb-usr{align-self:flex-end;background:#20c997;color:#04120c}
+#noria-bot .nb-chips{display:flex;flex-wrap:wrap;gap:6px;padding:0 12px 8px}
+#noria-bot .nb-chips button{border:1px solid var(--border,#cbd5e1);background:var(--surface2,#e8f1fc);color:inherit;border-radius:999px;padding:6px 10px;font-size:.74rem;cursor:pointer}
+#noria-bot .nb-in{display:flex;gap:6px;padding:10px;border-top:1px solid var(--border,#cbd5e1)}
+#noria-bot .nb-in input{flex:1;min-width:0;padding:10px;border-radius:10px;border:1px solid var(--border,#cbd5e1);background:var(--surface,#fff);color:inherit;font-size:.85rem}
+#noria-bot .nb-in button{border:0;border-radius:10px;padding:0 14px;background:#20c997;color:#04120c;font-weight:800;cursor:pointer}
+#noria-bot .nb-foot{padding:6px 12px 10px;font-size:.7rem;color:var(--muted,#64748b)}
+#noria-bot .nb-foot a{color:var(--accent,#0ea5a4)}
+</style>
+<button id="noria-bot-fab" type="button" aria-label="Assistant Noria" title="Assistant Noria">🤖</button>
+<div id="noria-bot" role="dialog" aria-label="Assistant Noria Statistique">
+  <div class="nb-head"><span>🤖 Assistant Noria</span><button type="button" id="noria-bot-close" aria-label="Fermer">✕</button></div>
+  <div class="nb-msgs" id="noria-bot-msgs"></div>
+  <div class="nb-chips" id="noria-bot-chips"></div>
+  <div class="nb-in"><input id="noria-bot-input" type="text" maxlength="500" placeholder="Posez votre question…" autocomplete="off"><button type="button" id="noria-bot-send">Envoyer</button></div>
+  <div class="nb-foot">Aide gratuite (12 questions par session). Contact : <a href="mailto:noriastatistique@gmail.com">noriastatistique@gmail.com</a> · <a href="https://chat.whatsapp.com/CnYyhbKLLwa8oOYlYhtml6?s=sh&p=a&iam=2" target="_blank" rel="noopener noreferrer">WhatsApp</a></div>
+</div>
+<script>
+(function(){
+  var MAX=12,used=0,busy=false,hist=[];
+  var SYS="Tu es l'assistant d'aide de Noria Statistique, une application web d'analyse statistique et de collecte de données (questionnaires) pour étudiants, chercheurs et professionnels francophones d'Afrique. Réponds en français simple, court (8 lignes maximum), concret et bienveillant. Tu aides à : définir l'objectif d'une étude, choisir les variables (types text/number/list/date, modalités réalistes), créer et partager un questionnaire, améliorer une question (clarté, neutralité, biais), comprendre les notions statistiques et interpréter des résultats. Si la demande sort de ce cadre, ramène poliment vers ces sujets. N'invente jamais de fonctionnalité de l'application ; en cas de doute, invite à contacter noriastatistique@gmail.com.";
+  var CHIPS=[["🆕 Créer un questionnaire","Aide-moi à créer un questionnaire : pose-moi les questions utiles sur mon objectif et ma cible."],["🧩 Choisir mes variables","Aide-moi à choisir les variables adaptées à mon étude."],["✏️ Améliorer une question","Je veux améliorer une question de mon questionnaire. Demande-moi de te l'envoyer."],["📈 Comprendre mes résultats","Aide-moi à comprendre et interpréter mes résultats statistiques."]];
+  function $(i){return document.getElementById(i)}
+  function add(cls,txt){var d=document.createElement("div");d.className="nb-b "+cls;d.textContent=txt;var m=$("noria-bot-msgs");m.appendChild(d);m.scrollTop=m.scrollHeight;return d}
+  function open(){$("noria-bot").classList.add("open");if(!$("noria-bot-msgs").children.length)add("nb-bot","Bonjour 👋 Je suis l'assistant Noria. Je peux vous guider pour votre étude, vos variables, votre questionnaire et vos résultats. Que voulez-vous faire ?");$("noria-bot-input").focus()}
+  function close(){$("noria-bot").classList.remove("open")}
+  async function send(txt){
+    txt=String(txt||"").trim();if(!txt||busy)return;
+    if(used>=MAX){add("nb-bot","Vous avez atteint la limite de cette session. Rechargez la page ou écrivez-nous : noriastatistique@gmail.com");return}
+    if(typeof assistantCascadeCall!=="function"){add("nb-bot","Assistant indisponible pour le moment.");return}
+    busy=true;used++;add("nb-usr",txt);hist.push("Utilisateur : "+txt);$("noria-bot-input").value="";
+    var w=add("nb-bot","⏳ …");
+    try{
+      var ctx=hist.slice(-6).join("\n");
+      var out=await assistantCascadeCall(SYS+"\n\nConversation :\n"+ctx+"\n\nRéponds au dernier message de l'utilisateur.");
+      out=String(out||"").replace(/```[a-z]*\n?|```/g,"").trim()||"Je n'ai pas pu répondre, réessayez.";
+      w.textContent=out;hist.push("Assistant : "+out.slice(0,600));
+    }catch(e){
+      used=Math.max(0,used-1);
+      w.textContent=(e&&e.message==="SERVICE_UNAVAILABLE")?"Le service IA est momentanément indisponible. Réessayez dans un instant ou écrivez à noriastatistique@gmail.com.":"Une erreur est survenue. Réessayez.";
+    }
+    busy=false;var m=$("noria-bot-msgs");m.scrollTop=m.scrollHeight;
+  }
+  function init(){
+    var fab=$("noria-bot-fab");if(!fab)return;
+    var ch=$("noria-bot-chips");
+    CHIPS.forEach(function(c){var b=document.createElement("button");b.type="button";b.textContent=c[0];b.onclick=function(){open();send(c[1])};ch.appendChild(b)});
+    fab.onclick=function(){$("noria-bot").classList.contains("open")?close():open()};
+    $("noria-bot-close").onclick=close;
+    $("noria-bot-send").onclick=function(){send($("noria-bot-input").value)};
+    $("noria-bot-input").addEventListener("keydown",function(e){if(e.key==="Enter"){e.preventDefault();send(e.target.value)}});
+    /* visible seulement quand l'utilisateur est connecté */
+    setInterval(function(){var ok=!!(window.auth&&window.auth.currentUser);fab.classList.toggle("on",ok);if(!ok)close()},1500);
   }
   if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",init);else init();
 })();
