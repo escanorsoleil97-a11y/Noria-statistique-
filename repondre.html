@@ -116,6 +116,7 @@ details.recap summary{cursor:pointer;padding:12px 14px;font-weight:700;font-size
     <div class="success-actions">
       <button type="button" class="btn" onclick="window.print()">🖨️ Enregistrer mes réponses (PDF)</button>
       <button type="button" class="btn" id="btnAgain" onclick="repondreEncore()">Remplir à nouveau</button>
+      <a class="btn btn-primary" id="createQuestionnaireCta" href="/?src=respondant" style="text-decoration:none;display:flex;align-items:center;justify-content:center;box-sizing:border-box;">✨ Créez votre questionnaire gratuitement</a>
     </div>
   </div>
   <p class="foot">Propulsé par Noria Statistique · Ce site est protégé par reCAPTCHA :
@@ -127,6 +128,16 @@ details.recap summary{cursor:pointer;padding:12px 14px;font-weight:700;font-size
 const FS_PROJECT = 'statanalyse-pro';
 const RECAPTCHA_SITE_KEY = '6Lf4HIstAAAAAJI9u9RvcbWm5sk_42rwEgpT6ADZ';
 const FS_API_KEY = 'AIzaSyA3pT5-TNZTiOUz3AeMRUBdblucyp0EWSI';
+const NoriaSource = (() => {
+  const raw = new URLSearchParams(window.location.search).get('src') || '';
+  const safe = raw.replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 80);
+  try { if (safe) localStorage.setItem('noria_source', safe); } catch (e) {}
+  try { return safe || localStorage.getItem('noria_source') || 'direct'; } catch (e) { return safe || 'direct'; }
+})();
+function setCreateQuestionnaireCta(){
+  const a=document.getElementById('createQuestionnaireCta');
+  if(a) a.href='/?src='+encodeURIComponent(NoriaSource || 'respondant');
+}
 
 let QUESTIONNAIRE = null;
 let ATTEMPT = null;
@@ -475,6 +486,7 @@ async function submitResponse() {
     $('stateForm').style.display = 'none';
     $('progRow').style.display = 'none';
     $('stateSuccess').style.display = 'block';
+    setCreateQuestionnaireCta();
     window.scrollTo({ top: 0 });
   } catch(e) {
     errEl.style.display = 'block';

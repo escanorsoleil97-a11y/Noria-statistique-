@@ -61,7 +61,18 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
   if (typeof title !== 'string' || !title.trim() || title.length > 500) {
     return { statusCode: 400, headers, body: JSON.stringify({ error: 'Titre invalide.' }) };
   }
-  const variablesStr = typeof variables === 'string' ? variables : JSON.stringify(variables || []);
+  let parsedVariables;
+  try { parsedVariables = typeof variables === 'string' ? JSON.parse(variables || '[]') : (variables || []); } catch { parsedVariables = null; }
+  if (!Array.isArray(parsedVariables) || !parsedVariables.length || parsedVariables.length > 200) {
+    return { statusCode: 400, headers, body: JSON.stringify({ error: 'Le questionnaire doit contenir entre 1 et 200 variables.' }) };
+  }
+  const cleanVariables = parsedVariables.map((v, i) => {
+    if (!v || typeof v !== 'object' || typeof v.name !== 'string' || !v.name.trim()) throw new Error(`Variable ${i + 1} invalide.`);
+    const type = ['text','number','list','date'].includes(v.type) ? v.type : 'text';
+    const options = type === 'list' && Array.isArray(v.options) ? v.options.map(x => String(x).trim()).filter(Boolean).slice(0, 100) : [];
+    return { name: v.name.trim().slice(0, 200), type, options, required: v.required !== false };
+  });
+  const variablesStr = JSON.stringify(cleanVariables);
   if (variablesStr.length > 500000) {
     return { statusCode: 400, headers, body: JSON.stringify({ error: 'Variables trop volumineuses.' }) };
   }
@@ -81,6 +92,7 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
 
     return { statusCode: 200, headers, body: JSON.stringify({ ok: true, qid, adminToken }) };
   } catch (e) {
-    return { statusCode: 500, headers, body: JSON.stringify({ error: e.message || 'Erreur serveur.' }) };
+    const badInput = /^Variable \d+ invalide/.test(String(e.message || ''));
+    return { statusCode: badInput ? 400 : 500, headers, body: JSON.stringify({ error: e.message || 'Erreur serveur.' }) };
   }
 };
