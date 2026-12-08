@@ -108,15 +108,8 @@ exports.handler = async (event) => {
         const vs = typeof body.variables === 'string' ? body.variables : JSON.stringify(body.variables || []);
         if (vs.length > MAX_VARS_LEN) return reply(400, { error: 'Variables trop volumineuses.' });
         let arr; try { arr = JSON.parse(vs); } catch (e) { return reply(400, { error: 'Variables invalides.' }); }
-        if (!Array.isArray(arr) || !arr.length || arr.length > 200) return reply(400, { error: 'Le questionnaire doit contenir entre 1 et 200 variables.' });
-        const clean = [];
-        for (let i = 0; i < arr.length; i++) {
-          const v = arr[i];
-          if (!v || typeof v.name !== 'string' || !v.name.trim()) return reply(400, { error: `Variable ${i + 1} invalide.` });
-          const type = ['text','number','list','date'].includes(v.type) ? v.type : 'text';
-          clean.push({ name: v.name.trim().slice(0, 200), type, options: type === 'list' && Array.isArray(v.options) ? v.options.map(x => String(x).trim()).filter(Boolean).slice(0, 100) : [], required: v.required !== false });
-        }
-        patch.variables = JSON.stringify(clean);
+        if (!Array.isArray(arr) || !arr.length) return reply(400, { error: 'Aucune variable à publier.' });
+        patch.variables = vs;
       }
       if (Object.keys(patch).length === 1) return reply(400, { error: 'Rien à mettre à jour.' });
       await db.collection('questionnaires').doc(qid).update(patch);
@@ -172,7 +165,7 @@ exports.handler = async (event) => {
       const baseTitle = String(sd.title || 'Questionnaire').replace(/ \(copie\)$/, '');
       const settings = Object.assign({}, sd.settings || {}, { isVisible: true, closesAt: '', maxResponses: 0 });
       await db.collection('questionnaires').doc(newQid).set({
-        qid: newQid, title: (baseTitle + ' (copie)').slice(0, 500), variables: sd.variables || '[]',
+        qid: newQid, title: (baseTitle + ' (copie)').slice(0, 500), variables: sd.variables || '[]', description: sd.description || '',
         created_at: createdAt, owner_uid: uid, settings,
       });
       await db.collection('questionnaire_admin').doc(newQid).set({ admin_token: adminToken, owner_uid: uid, created_at: createdAt });

@@ -96,6 +96,7 @@ details.recap summary{cursor:pointer;padding:12px 14px;font-weight:700;font-size
     <div class="card">
       <h1 class="q-title" id="formTitle"></h1>
       <div class="q-subtitle" id="formSubtitle"></div>
+      <div id="formIntro" style="display:none;margin-top:12px;padding:12px 14px;border-radius:10px;background:rgba(0,212,170,.08);border:1px solid rgba(0,212,170,.25);font-size:.88rem;line-height:1.5;white-space:pre-wrap"></div>
       <div id="attemptMeta" class="q-meta" style="display:none"></div>
     </div>
     <div id="draftBanner" class="banner" style="display:none"><span>💾 Vos réponses précédentes ont été restaurées.</span><button type="button" onclick="clearDraft(true)">Tout effacer</button></div>
@@ -116,7 +117,6 @@ details.recap summary{cursor:pointer;padding:12px 14px;font-weight:700;font-size
     <div class="success-actions">
       <button type="button" class="btn" onclick="window.print()">🖨️ Enregistrer mes réponses (PDF)</button>
       <button type="button" class="btn" id="btnAgain" onclick="repondreEncore()">Remplir à nouveau</button>
-      <a class="btn btn-primary" id="createQuestionnaireCta" href="/?src=respondant" style="text-decoration:none;display:flex;align-items:center;justify-content:center;box-sizing:border-box;">✨ Créez votre questionnaire gratuitement</a>
     </div>
   </div>
   <p class="foot">Propulsé par Noria Statistique · Ce site est protégé par reCAPTCHA :
@@ -128,16 +128,6 @@ details.recap summary{cursor:pointer;padding:12px 14px;font-weight:700;font-size
 const FS_PROJECT = 'statanalyse-pro';
 const RECAPTCHA_SITE_KEY = '6Lf4HIstAAAAAJI9u9RvcbWm5sk_42rwEgpT6ADZ';
 const FS_API_KEY = 'AIzaSyA3pT5-TNZTiOUz3AeMRUBdblucyp0EWSI';
-const NoriaSource = (() => {
-  const raw = new URLSearchParams(window.location.search).get('src') || '';
-  const safe = raw.replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 80);
-  try { if (safe) localStorage.setItem('noria_source', safe); } catch (e) {}
-  try { return safe || localStorage.getItem('noria_source') || 'direct'; } catch (e) { return safe || 'direct'; }
-})();
-function setCreateQuestionnaireCta(){
-  const a=document.getElementById('createQuestionnaireCta');
-  if(a) a.href='/?src='+encodeURIComponent(NoriaSource || 'respondant');
-}
 
 let QUESTIONNAIRE = null;
 let ATTEMPT = null;
@@ -304,6 +294,9 @@ function renderForm() {
   const oblig = vars.filter(v => v.required !== false).length;
   const mins = Math.max(1, Math.round(vars.length * 0.4));
   $('formSubtitle').textContent = `${vars.length} question(s) · ${oblig} obligatoire(s) · environ ${mins} min`;
+  const introTxt = String(QUESTIONNAIRE.description || '').trim();
+  const introEl = $('formIntro');
+  if (introEl) { introEl.textContent = introTxt; introEl.style.display = introTxt ? 'block' : 'none'; }
   PAGE_SIZE = vars.length <= 12 ? Math.max(1, vars.length) : 8;
   $('formFields').innerHTML = vars.map((v, i) => buildField(v, i)).join('');
   $('progRow').style.display = vars.length ? 'flex' : 'none';
@@ -330,7 +323,7 @@ function buildField(v, i) {
   } else if (v.type === 'checkbox') {
     inputHtml = `<div class="options-list" id="field_${i}">${opts.map((o,oi)=>`<div class="opt-item" onclick="toggleCheck(this,event)"><input type="checkbox" id="check_${i}_${oi}" value="${esc(o)}"><label for="check_${i}_${oi}" onclick="event.preventDefault()">${esc(o)}</label></div>`).join('')}</div>`;
   } else if (v.type === 'scale') {
-    inputHtml = `<div><div class="scale-row" id="field_${i}">${[1,2,3,4,5].map(n=>`<div class="scale-btn" role="button" tabindex="0" onclick="selectScale(${i},${n})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selectScale(${i},${n})}" data-val="${n}">${n}</div>`).join('')}</div><div class="scale-labels"><span>Pas du tout</span><span>Tout à fait</span></div></div>`;
+    inputHtml = `<div><div class="scale-row" id="field_${i}">${Array.from({length: Math.min(10, Math.max(3, parseInt(v.scaleMax, 10) || 5))}, (_, k) => k + 1).map(n=>`<div class="scale-btn" role="button" tabindex="0" onclick="selectScale(${i},${n})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selectScale(${i},${n})}" data-val="${n}">${n}</div>`).join('')}</div><div class="scale-labels"><span>${esc(v.minLabel || 'Pas du tout')}</span><span>${esc(v.maxLabel || 'Tout à fait')}</span></div></div>`;
   } else if (v.type === 'number') {
     inputHtml = `<input type="number" inputmode="decimal" id="field_${i}" placeholder="Entrez un nombre" aria-label="${esc(v.name)}">`;
   } else if (v.type === 'date') {
@@ -486,7 +479,6 @@ async function submitResponse() {
     $('stateForm').style.display = 'none';
     $('progRow').style.display = 'none';
     $('stateSuccess').style.display = 'block';
-    setCreateQuestionnaireCta();
     window.scrollTo({ top: 0 });
   } catch(e) {
     errEl.style.display = 'block';
@@ -510,5 +502,6 @@ async function repondreEncore() {
 
 init();
 </script>
+<div style="text-align:center;margin:28px auto 36px;font-size:12px;color:#94a3b8;max-width:520px;padding:0 16px">Un problème pour répondre ? <a href="mailto:noriastatistique@gmail.com" style="color:#00d4aa">noriastatistique@gmail.com</a> · <a href="https://chat.whatsapp.com/CnYyhbKLLwa8oOYlYhtml6?s=sh&p=a&iam=2" target="_blank" rel="noopener" style="color:#00d4aa">Groupe WhatsApp</a></div>
 </body>
 </html>

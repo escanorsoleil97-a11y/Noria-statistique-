@@ -52,6 +52,15 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
   let body;
   try { body = JSON.parse(event.body || '{}'); } catch { return { statusCode: 400, headers, body: JSON.stringify({ error: 'JSON invalide' }) }; }
   const { title, variables } = body;
+  const description = typeof body.description === 'string' ? body.description.trim().slice(0, 1000) : '';
+  let closesAt = '';
+  if (body.closesAt) {
+    const ct = Date.parse(body.closesAt);
+    if (isNaN(ct)) return { statusCode: 400, headers, body: JSON.stringify({ error: 'Date de clôture invalide.' }) };
+    closesAt = new Date(ct).toISOString();
+  }
+  const maxRespRaw = Number(body.maxResponses || 0);
+  const maxResponses = Number.isInteger(maxRespRaw) ? Math.min(100000, Math.max(0, maxRespRaw)) : 0;
   const maxAttemptsRaw = Number(body.maxAttempts);
   const timeLimitRaw = Number(body.timeLimitSeconds);
   const maxAttempts = Number.isInteger(maxAttemptsRaw) ? Math.min(100, Math.max(0, maxAttemptsRaw)) : 0;
@@ -61,18 +70,42 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
   if (typeof title !== 'string' || !title.trim() || title.length > 500) {
     return { statusCode: 400, headers, body: JSON.stringify({ error: 'Titre invalide.' }) };
   }
-  let parsedVariables;
-  try { parsedVariables = typeof variables === 'string' ? JSON.parse(variables || '[]') : (variables || []); } catch { parsedVariables = null; }
-  if (!Array.isArray(parsedVariables) || !parsedVariables.length || parsedVariables.length > 200) {
-    return { statusCode: 400, headers, body: JSON.stringify({ error: 'Le questionnaire doit contenir entre 1 et 200 variables.' }) };
+  // Validation et nettoyage serveur : on ne stocke que des questions exploitables par la page répondant.
+  let rawVars;
+  try { rawVars = typeof variables === 'string' ? JSON.parse(variables) : (variables || []); }
+  catch { return { statusCode: 400, headers, body: JSON.stringify({ error: 'Questions invalides.' }) }; }
+  if (!Array.isArray(rawVars) || rawVars.length < 1 || rawVars.length > 200) {
+    return { statusCode: 400, headers, body: JSON.stringify({ error: 'Le questionnaire doit contenir entre 1 et 200 questions.' }) };
   }
-  const cleanVariables = parsedVariables.map((v, i) => {
-    if (!v || typeof v !== 'object' || typeof v.name !== 'string' || !v.name.trim()) throw new Error(`Variable ${i + 1} invalide.`);
-    const type = ['text','number','list','date'].includes(v.type) ? v.type : 'text';
-    const options = type === 'list' && Array.isArray(v.options) ? v.options.map(x => String(x).trim()).filter(Boolean).slice(0, 100) : [];
-    return { name: v.name.trim().slice(0, 200), type, options, required: v.required !== false };
-  });
-  const variablesStr = JSON.stringify(cleanVariables);
+  const TYPES = ['text', 'number', 'list', 'radio', 'checkbox', 'date', 'scale'];
+  const seenNames = new Set();
+  const clean = [];
+  for (const v of rawVars) {
+    const name = String((v && v.name) || '').trim().slice(0, 200);
+    if (!name) continue;
+    if (seenNames.has(name.toLowerCase())) {
+      return { statusCode: 400, headers, body: JSON.stringify({ error: 'Question en double : « ' + name + ' ». Renommez-la, sinon les réponses se mélangent.' }) };
+    }
+    seenNames.add(name.toLowerCase());
+    const type = TYPES.includes(v.type) ? v.type : 'text';
+    const out = { name, type, required: v.required !== false, options: [] };
+    if (['list', 'radio', 'checkbox'].includes(type)) {
+      const opts = [...new Set((Array.isArray(v.options) ? v.options : []).map((o) => String(o).trim().slice(0, 200)).filter(Boolean))].slice(0, 100);
+      if (opts.length < 2) {
+        return { statusCode: 400, headers, body: JSON.stringify({ error: '« ' + name + ' » : ajoutez au moins 2 options de réponse.' }) };
+      }
+      out.options = opts;
+    }
+    if (type === 'scale') {
+      const m = parseInt(v.scaleMax, 10);
+      out.scaleMax = (m >= 3 && m <= 10) ? m : 5;
+      out.minLabel = String(v.minLabel || '').trim().slice(0, 40);
+      out.maxLabel = String(v.maxLabel || '').trim().slice(0, 40);
+    }
+    clean.push(out);
+  }
+  if (!clean.length) return { statusCode: 400, headers, body: JSON.stringify({ error: 'Aucune question valide (nom manquant).' }) };
+  const variablesStr = JSON.stringify(clean);
   if (variablesStr.length > 500000) {
     return { statusCode: 400, headers, body: JSON.stringify({ error: 'Variables trop volumineuses.' }) };
   }
@@ -83,8 +116,8 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
     const createdAt = new Date().toISOString();
 
     await db.collection('questionnaires').doc(qid).set({
-      qid, title: title.trim(), variables: variablesStr, created_at: createdAt, owner_uid: uid,
-      settings: { maxAttempts, timeLimitSeconds, isVisible },
+      qid, title: title.trim(), variables: variablesStr, description, created_at: createdAt, owner_uid: uid,
+      settings: { maxAttempts, timeLimitSeconds, isVisible, closesAt, maxResponses },
     });
     await db.collection('questionnaire_admin').doc(qid).set({
       admin_token: adminToken, owner_uid: uid, created_at: createdAt,
@@ -92,7 +125,6 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
 
     return { statusCode: 200, headers, body: JSON.stringify({ ok: true, qid, adminToken }) };
   } catch (e) {
-    const badInput = /^Variable \d+ invalide/.test(String(e.message || ''));
-    return { statusCode: badInput ? 400 : 500, headers, body: JSON.stringify({ error: e.message || 'Erreur serveur.' }) };
+    return { statusCode: 500, headers, body: JSON.stringify({ error: e.message || 'Erreur serveur.' }) };
   }
 };
