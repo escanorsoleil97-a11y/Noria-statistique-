@@ -131,6 +131,8 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
     let cost;
     if (actionType === 'powerpoint') cost = 10;
     else if (actionType === 'discussion') cost = 5;
+    else if (actionType === 'variables') cost = 1;            // Synthétiser l'analyse : variables depuis une description
+    else if (actionType === 'variables_protocole') cost = 3;  // Variables depuis un protocole Word (prompt plus long)
     else if (actionType === 'assistant') {
       if (hasFile === true) {
         const fc = Math.max(0, Number(fileChars) || 0);

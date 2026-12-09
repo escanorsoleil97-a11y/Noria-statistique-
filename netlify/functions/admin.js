@@ -49,7 +49,7 @@ async function verifyAdmin(token) {
 // ── Charger les stats ────────────────────────────────────────────────────────
 async function loadStats() {
   const snap = await db.collection('users').get();
-  const stats = { total: 0, byPlan: {}, suspended: 0, newThisMonth: 0 };
+  const stats = { total: 0, byPlan: {}, suspended: 0, newThisMonth: 0, bySrc: {} };
   const monthStart = new Date(); monthStart.setDate(1); monthStart.setHours(0,0,0,0);
   snap.docs.forEach(d => {
     const data = d.data();
@@ -57,6 +57,10 @@ async function loadStats() {
     const plan = data.plan || 'gratuit';
     stats.byPlan[plan] = (stats.byPlan[plan] || 0) + 1;
     if (data.suspended) stats.suspended++;
+    const srcKey = String(data.acqSrc || 'non suivi').slice(0, 40);
+    if (!stats.bySrc[srcKey]) stats.bySrc[srcKey] = { n: 0, payants: 0 };
+    stats.bySrc[srcKey].n++;
+    if (plan !== 'gratuit') stats.bySrc[srcKey].payants++;
     if (data.createdAt && new Date(data.createdAt) >= monthStart) stats.newThisMonth++;
   });
   const PRIX = { standard: 10000, professionnel: 25000, premium: 35000 };
@@ -99,6 +103,9 @@ function buildDashboard(stats, users, uid, alerts) {
       <div class="scard"><div class="snum" style="color:#f43f5e">${stats.suspended}</div><div class="slbl">Suspendus</div></div>
       <div class="scard"><div class="snum" style="color:#fbbf24">${(stats.revenus||0).toLocaleString()} FCFA</div><div class="slbl">Revenus estimés</div></div>
     </div>`;
+
+  const srcRows = Object.entries(stats.bySrc||{}).sort((a,b) => b[1].n - a[1].n).map(([k, v]) =>
+    `<tr><td style="padding:6px 8px">${esc(k)}</td><td style="padding:6px 8px;text-align:right">${v.n}</td><td style="padding:6px 8px;text-align:right">${v.payants}</td><td style="padding:6px 8px;text-align:right;color:#94a3b8">${v.n ? Math.round(v.payants * 100 / v.n) : 0}%</td></tr>`).join('');
 
   const planBars = Object.entries(stats.byPlan||{}).map(([plan, count]) => {
     const pct = Math.round((count / (stats.total||1)) * 100);
@@ -240,6 +247,14 @@ function buildDashboard(stats, users, uid, alerts) {
     <div class="card">
       <div class="section">Répartition par plan</div>
       ${planBars || '<p style="color:#64748b;font-size:0.82rem">Aucune donnée</p>'}
+    </div>
+    <div class="card">
+      <div class="section">Origine des inscriptions</div>
+      <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:0.8rem">
+        <thead><tr style="color:#64748b;text-align:left"><th style="padding:6px 8px">Source (?src=)</th><th style="padding:6px 8px;text-align:right">Inscrits</th><th style="padding:6px 8px;text-align:right">Payants</th><th style="padding:6px 8px;text-align:right">Conversion</th></tr></thead>
+        <tbody>${srcRows || '<tr><td colspan="4" style="padding:8px;color:#64748b">Aucune donnée</td></tr>'}</tbody>
+      </table></div>
+      <p style="color:#64748b;font-size:0.72rem;margin-top:8px">Partagez vos liens avec une source : <code>?src=whatsapp</code>, <code>?src=tiktok</code>, <code>?src=ecole-nom</code>. « non suivi » = inscrits avant la mise en place du suivi ou venus sans lien suivi.</p>
     </div>
     <div style="padding:10px 14px;background:#1e293b;border-radius:8px;font-size:0.75rem;color:#64748b;margin-top:8px;">
       💳 Paiements disponibles après configuration API NotchPay ou Monetbil
