@@ -369,6 +369,33 @@ function buildDashboard(stats, users, uid, alerts) {
 
   <!-- AMBASSADORS -->
   <div id="pane-ambassadors" class="tab-pane">
+    <div class="card" style="margin-bottom:14px;">
+      <div class="section">➕ Créer un ambassadeur</div>
+      <div style="font-size:.75rem;color:#64748b;margin-bottom:8px">La personne doit déjà avoir un compte Noria. Saisissez son e-mail : son code et son lien sont créés tout de suite.</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <input id="amb-create-email" type="email" placeholder="email@exemple.com" style="flex:1;min-width:220px;background:#1e293b;color:#f1f5f9;border:1px solid #334155;border-radius:5px;padding:7px 9px;font-size:.8rem;">
+        <button class="btn-act btn-green" onclick="createAmbassador()">Créer le lien</button>
+      </div>
+      <div id="amb-create-result" style="margin-top:8px;font-size:.8rem;display:none"></div>
+    </div>
+    <div class="card" style="margin-bottom:14px;">
+      <div class="section">⚙️ Réglages du programme</div>
+      <div style="font-size:.75rem;color:#64748b;margin-bottom:10px">Commissions en % du montant payé (versées après paiement confirmé) et chimis offerts au filleul quand il active un pack (une seule fois par étudiant).</div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:10px">
+        <label style="font-size:.72rem;color:#94a3b8">% pendant la période de départ<input id="amb-p-first" type="number" min="0" max="50" step="0.5" style="width:100%;background:#1e293b;color:#f1f5f9;border:1px solid #334155;border-radius:5px;padding:6px 8px;margin-top:3px"></label>
+        <label style="font-size:.72rem;color:#94a3b8">Durée de départ (jours)<input id="amb-p-days" type="number" min="0" max="365" style="width:100%;background:#1e293b;color:#f1f5f9;border:1px solid #334155;border-radius:5px;padding:6px 8px;margin-top:3px"></label>
+        <label style="font-size:.72rem;color:#94a3b8">% ensuite<input id="amb-p-base" type="number" min="0" max="50" step="0.5" style="width:100%;background:#1e293b;color:#f1f5f9;border:1px solid #334155;border-radius:5px;padding:6px 8px;margin-top:3px"></label>
+      </div>
+      <div style="font-size:.72rem;color:#94a3b8;margin-bottom:6px">Chimis offerts au filleul à l'activation :</div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin-bottom:10px">
+        <label style="font-size:.72rem;color:#94a3b8">Standard<input id="amb-c-standard" type="number" min="0" max="5000" style="width:100%;background:#1e293b;color:#f1f5f9;border:1px solid #334155;border-radius:5px;padding:6px 8px;margin-top:3px"></label>
+        <label style="font-size:.72rem;color:#94a3b8">Avancé<input id="amb-c-avance" type="number" min="0" max="5000" style="width:100%;background:#1e293b;color:#f1f5f9;border:1px solid #334155;border-radius:5px;padding:6px 8px;margin-top:3px"></label>
+        <label style="font-size:.72rem;color:#94a3b8">Professionnel<input id="amb-c-professionnel" type="number" min="0" max="5000" style="width:100%;background:#1e293b;color:#f1f5f9;border:1px solid #334155;border-radius:5px;padding:6px 8px;margin-top:3px"></label>
+        <label style="font-size:.72rem;color:#94a3b8">Premium<input id="amb-c-premium" type="number" min="0" max="5000" style="width:100%;background:#1e293b;color:#f1f5f9;border:1px solid #334155;border-radius:5px;padding:6px 8px;margin-top:3px"></label>
+      </div>
+      <button class="btn-act btn-green" onclick="saveAmbProgram()">Enregistrer les réglages</button>
+      <div id="amb-prog-msg" class="msg"></div>
+    </div>
     <div class="card" style="margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
       <div><div class="section">📢 Recrutement ambassadeurs</div><div style="font-size:.75rem;color:#64748b" id="amb-recruit-desc">Chargement…</div></div>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
@@ -606,7 +633,7 @@ function buildDashboard(stats, users, uid, alerts) {
         institutions: () => loadInstitutions(),
         alerts: () => loadAlerts(),
         groups: () => loadGroups(),
-        ambassadors: () => Promise.all([loadAmbassadors(), loadAmbCommissions(), loadAmbRecruitmentStatus()]),
+        ambassadors: () => Promise.all([loadAmbassadors(), loadAmbCommissions(), loadAmbRecruitmentStatus(), loadAmbProgram()]),
         promo: () => loadPromoConfig(),
         help: () => Promise.all([loadHelpConfig(), loadHelpRequests(), loadRewardRequests()]),
         ranking: () => loadQuarterRanking(),
@@ -1000,6 +1027,35 @@ function buildDashboard(stats, users, uid, alerts) {
       document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
     }
     function ambMsg(id,msg,ok){const e=document.getElementById(id);if(!e)return;e.textContent=msg;e.className='msg '+(ok?'ok':'err');e.style.display='block';setTimeout(()=>e.style.display='none',3000)}
+    async function loadAmbProgram(){
+      const r=await apiCall('ambassadorGetProgram',null,{});
+      if(!r.ok||!r.program)return;
+      const p=r.program,set=(id,v)=>{const e=document.getElementById(id);if(e)e.value=v};
+      set('amb-p-first',Math.round(p.rateFirstMonth*1000)/10);set('amb-p-base',Math.round(p.rateBase*1000)/10);set('amb-p-days',p.firstMonthDays);
+      ['standard','avance','professionnel','premium'].forEach(k=>set('amb-c-'+k,p.activationChimis[k]||0));
+    }
+    async function saveAmbProgram(){
+      const g=id=>Number(document.getElementById(id).value||0);
+      const act={};['standard','avance','professionnel','premium'].forEach(k=>{act[k]=g('amb-c-'+k)});
+      const r=await apiCall('ambassadorSetProgram',null,{rateFirstMonthPct:g('amb-p-first'),rateBasePct:g('amb-p-base'),firstMonthDays:g('amb-p-days'),activationChimis:act});
+      ambMsg('amb-prog-msg',r.ok?'✅ Réglages enregistrés':'❌ '+(r.error||'Erreur'),r.ok);
+    }
+    async function createAmbassador(){
+      const inp=document.getElementById('amb-create-email'),out=document.getElementById('amb-create-result');
+      const email=(inp.value||'').trim();
+      if(!email){out.style.display='block';out.style.color='#f87171';out.textContent='Saisissez un e-mail.';return}
+      const r=await apiCall('ambassadorCreate',null,{email:email});
+      out.style.display='block';
+      if(!r.ok){out.style.color='#f87171';out.textContent='❌ '+(r.error||'Erreur');return}
+      const link=location.origin+'/?ref='+encodeURIComponent(r.code);
+      out.style.color='#34d399';
+      out.textContent='';
+      out.appendChild(document.createTextNode((r.already?'Déjà ambassadeur actif. ':'✅ Ambassadeur créé. ')+'Code : '+r.code+' — Lien : '));
+      const a=document.createElement('a');a.href=link;a.textContent=link;a.target='_blank';a.rel='noopener';a.style.color='#34d399';out.appendChild(a);
+      const b=document.createElement('button');b.className='btn-act btn-green';b.style.marginLeft='8px';b.textContent='Copier le lien';
+      b.onclick=function(){try{navigator.clipboard.writeText(link);b.textContent='Copié ✓'}catch(e){window.prompt('Copiez le lien :',link)}};out.appendChild(b);
+      inp.value='';loadAmbassadors();
+    }
     async function loadAmbassadors(){
       const tbody=document.getElementById('amb-tbody');
       const r=await apiCall('ambassadorList',null,{});

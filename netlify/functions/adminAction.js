@@ -44,6 +44,30 @@ const PLAN_CREDITS = {
 
 
 // ══ Suppression DÉFINITIVE : helpers (idempotents, relançables en cas d'échec) ══
+
+// ── Programme ambassadeur : réglages modifiables depuis l'admin (document config/ambassadorProgram) ──
+const AMB_PLAN_KEYS = ['standard', 'avance', 'professionnel', 'premium'];
+const AMB_PROGRAM_DEFAULTS = { rateFirstMonth: 0.20, firstMonthDays: 30, rateBase: 0.15 };
+function ambNum(v, min, max, fallback) { const n = Number(v); return Number.isFinite(n) && n >= min && n <= max ? n : fallback; }
+function ambProgramFrom(d) {
+  d = d || {};
+  const ch = d.activationChimis || {};
+  const act = {};
+  AMB_PLAN_KEYS.forEach((k) => { act[k] = Math.round(ambNum(ch[k], 0, 5000, 0)); });
+  return {
+    rateFirstMonth: ambNum(d.rateFirstMonth, 0, 0.5, AMB_PROGRAM_DEFAULTS.rateFirstMonth),
+    firstMonthDays: Math.round(ambNum(d.firstMonthDays, 0, 365, AMB_PROGRAM_DEFAULTS.firstMonthDays)),
+    rateBase: ambNum(d.rateBase, 0, 0.5, AMB_PROGRAM_DEFAULTS.rateBase),
+    activationChimis: act,
+  };
+}
+async function getAmbProgram() {
+  try {
+    const s = await db.collection('config').doc('ambassadorProgram').get();
+    return ambProgramFrom(s.exists ? s.data() : {});
+  } catch (_e) { return ambProgramFrom({}); }
+}
+
 const QID_RE = /^[A-Za-z0-9_-]{1,100}$/;
 const UID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 
@@ -661,6 +685,68 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
 
       // ═══════════════ MODULE AMBASSADEURS ═══════════════
 
+      // Réglages du programme ambassadeur (taux de commission, chimis d'activation par pack)
+      case 'ambassadorGetProgram': {
+        const program = await getAmbProgram();
+        return { statusCode: 200, headers, body: JSON.stringify({ ok: true, program }) };
+      }
+      case 'ambassadorSetProgram': {
+        const p = payload || {};
+        const pctFirst = Number(p.rateFirstMonthPct), pctBase = Number(p.rateBasePct), days = Number(p.firstMonthDays);
+        if (![pctFirst, pctBase].every((x) => Number.isFinite(x) && x >= 0 && x <= 50) || !Number.isFinite(days) || days < 0 || days > 365) {
+          return { statusCode: 400, headers, body: JSON.stringify({ error: 'Pourcentages entre 0 et 50, durée entre 0 et 365 jours.' }) };
+        }
+        const ch = p.activationChimis || {};
+        const act = {};
+        for (const k of AMB_PLAN_KEYS) {
+          const n = Number(ch[k] == null ? 0 : ch[k]);
+          if (!Number.isInteger(n) || n < 0 || n > 5000) {
+            return { statusCode: 400, headers, body: JSON.stringify({ error: 'Chimis d\'activation (' + k + ') : entier entre 0 et 5000.' }) };
+          }
+          act[k] = n;
+        }
+        const doc = { rateFirstMonth: pctFirst / 100, rateBase: pctBase / 100, firstMonthDays: Math.round(days), activationChimis: act };
+        await db.collection('config').doc('ambassadorProgram').set(Object.assign({}, doc, { updated_at: new Date().toISOString(), updated_by: callerUid }), { merge: true });
+        return { statusCode: 200, headers, body: JSON.stringify({ ok: true, program: ambProgramFrom(doc) }) };
+      }
+
+      // Créer directement un ambassadeur actif (sans candidature) à partir de l'e-mail d'un compte existant
+      case 'ambassadorCreate': {
+        const email = String((payload && payload.email) || '').trim().toLowerCase();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+          return { statusCode: 400, headers, body: JSON.stringify({ error: 'E-mail invalide.' }) };
+        }
+        let ambUid;
+        try { ambUid = (await admin.auth().getUserByEmail(email)).uid; }
+        catch (_e) { return { statusCode: 404, headers, body: JSON.stringify({ error: 'Aucun compte Noria avec cet e-mail : la personne doit d\'abord créer son compte.' }) }; }
+        const ambRef = db.collection('ambassadors').doc(ambUid);
+        const ambSnap = await ambRef.get();
+        const existing = ambSnap.exists ? (ambSnap.data() || {}) : {};
+        if (existing.status === 'suspended') {
+          return { statusCode: 409, headers, body: JSON.stringify({ error: 'Cet ambassadeur est suspendu : réactivez-le depuis la liste.' }) };
+        }
+        if (existing.status === 'active' && existing.code) {
+          return { statusCode: 200, headers, body: JSON.stringify({ ok: true, code: existing.code, already: true }) };
+        }
+        const uSnap = await db.collection('users').doc(ambUid).get();
+        const u = uSnap.exists ? (uSnap.data() || {}) : {};
+        const rawName = u.prenom || u.firstName || u.displayName || email.split('@')[0];
+        const base = String(rawName).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]/g, '').slice(0, 12).toUpperCase() || 'AMB';
+        let code = '';
+        for (let i = 0; i < 10 && !code; i++) {
+          const cand = 'AMB-' + base + (i < 5 ? Math.floor(10 + Math.random() * 90) : Math.floor(100 + Math.random() * 900));
+          const dup = await db.collection('ambassadors').where('code', '==', cand).limit(1).get();
+          if (dup.empty) code = cand;
+        }
+        if (!code) return { statusCode: 500, headers, body: JSON.stringify({ error: 'Impossible de générer un code unique, réessayez.' }) };
+        const nowIso = new Date().toISOString();
+        await ambRef.set({
+          code, status: 'active', level: existing.level || 'eclaireur', activatedAt: nowIso,
+          createdBy: 'admin', createdAt: existing.createdAt || nowIso, email,
+        }, { merge: true });
+        return { statusCode: 200, headers, body: JSON.stringify({ ok: true, code, created: true }) };
+      }
+
       // Lister les demandes/ambassadeurs (pending + actifs + suspendus)
       case 'ambassadorList': {
         const snap = await db.collection('ambassadors').orderBy('createdAt', 'desc').limit(300).get();
@@ -739,10 +825,12 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
           return { statusCode: 200, headers, body: JSON.stringify({ ok: true, commission: null, msg: 'Code ambassadeur suspendu — pas de commission.' }) };
         }
 
+        const prog = await getAmbProgram();
         const rate = (() => {
+          if (typeof ambData.customRate === 'number' && ambData.customRate >= 0 && ambData.customRate <= 0.5) return ambData.customRate;
           const activatedAt = ambData.activatedAt ? new Date(ambData.activatedAt) : null;
-          if (activatedAt && (Date.now() - activatedAt.getTime()) <= 30 * 24 * 3600 * 1000) return 0.20;
-          return 0.15;
+          if (activatedAt && (Date.now() - activatedAt.getTime()) <= prog.firstMonthDays * 24 * 3600 * 1000) return prog.rateFirstMonth;
+          return prog.rateBase;
         })();
         const commissionAmount = Math.round(amountPaid * rate);
 
@@ -772,12 +860,28 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
           plan, amount: amountPaid, net_amount: amountPaid, created_at: new Date().toISOString(),
         });
 
+        // Chimis offerts au filleul à l'activation de son pack (réglables dans l'admin ; une seule fois par étudiant)
+        let activationChimis = 0;
+        const planKey = String(plan).toLowerCase().trim();
+        const bonus = (prog.activationChimis && prog.activationChimis[planKey]) || 0;
+        if (bonus > 0 && !studentData.ambassadorActivationBonusAt) {
+          await db.collection('users').doc(targetUid).set({
+            credits: admin.firestore.FieldValue.increment(bonus),
+            ambassadorActivationBonusAt: new Date().toISOString(),
+            ambassadorActivationBonus: bonus,
+          }, { merge: true });
+          await db.collection('ambassador_events').add({
+            code: refCode, type: 'activation_chimis', referred_user_id: targetUid, plan, chimis: bonus, created_at: new Date().toISOString(),
+          });
+          activationChimis = bonus;
+        }
+
         // Éclaireur → Ambassadeur au 1er paid
         if (ambData.level === 'eclaireur') {
           await db.collection('ambassadors').doc(ambassadorUid).set({ level: 'ambassadeur' }, { merge: true });
         }
 
-        return { statusCode: 200, headers, body: JSON.stringify({ ok: true, commission: { id: commissionRef.id, amount: commissionAmount, ambassadorUid } }) };
+        return { statusCode: 200, headers, body: JSON.stringify({ ok: true, commission: { id: commissionRef.id, amount: commissionAmount, ambassadorUid, rate }, activationChimis }) };
       }
 
       // Marquer une commission comme payée (Mobile Money) après versement.
