@@ -53,6 +53,7 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
   try { body = JSON.parse(event.body || '{}'); } catch { return { statusCode: 400, headers, body: JSON.stringify({ error: 'JSON invalide' }) }; }
   const { title, variables } = body;
   const description = typeof body.description === 'string' ? body.description.trim().slice(0, 1000) : '';
+  const closedMessage = typeof body.closedMessage === 'string' ? body.closedMessage.trim().slice(0, 300) : '';
   let closesAt = '';
   if (body.closesAt) {
     const ct = Date.parse(body.closesAt);
@@ -116,7 +117,7 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
     const createdAt = new Date().toISOString();
 
     await db.collection('questionnaires').doc(qid).set({
-      qid, title: title.trim(), variables: variablesStr, description, created_at: createdAt, owner_uid: uid,
+      qid, title: title.trim(), variables: variablesStr, description, closedMessage, created_at: createdAt, owner_uid: uid,
       settings: { maxAttempts, timeLimitSeconds, isVisible, closesAt, maxResponses },
     });
     await db.collection('questionnaire_admin').doc(qid).set({

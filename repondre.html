@@ -259,7 +259,33 @@ async function init() {
     ATTEMPT = await callSecureFunction('startAttempt', { qid });
     renderForm();
     startAttemptTimer();
-  } catch(e) { showError('Erreur de connexion : ' + e.message); }
+  } catch(e) {
+    const f = friendlyClosed(e.message);
+    if (f) showClosed(f); else showError('Erreur de connexion : ' + e.message);
+  }
+}
+
+/* Questionnaire clôturé / complet / fermé : un message clair (personnalisable par l'auteur), pas une « erreur de connexion » */
+function friendlyClosed(msg) {
+  const m = String(msg || '');
+  const custom = String((QUESTIONNAIRE && QUESTIONNAIRE.closedMessage) || '').trim();
+  if (/date limite/i.test(m)) return { icon: '\u231B', title: 'Ce questionnaire est clôturé', text: custom || 'La date limite de réponse est dépassée. Merci de votre intérêt.' };
+  if (/nombre maximum de r.ponses/i.test(m)) return { icon: '\u2705', title: 'Merci : l\u2019enquête est complète', text: custom || 'Le nombre de réponses attendu est atteint. Merci à tous les participants.' };
+  if (/n.est plus disponible|ferm/i.test(m)) return { icon: '\u26D4', title: 'Ce questionnaire est fermé', text: custom || 'Il n\u2019accepte plus de réponses pour le moment.' };
+  return null;
+}
+function showClosed(f) {
+  $('stateLoading').style.display = 'none';
+  $('stateError').style.display = 'block';
+  const box = $('errorMsg');
+  box.className = ''; box.style.cssText = 'text-align:center;padding:18px 8px';
+  box.textContent = '';
+  const ic = document.createElement('div'); ic.style.fontSize = '2.2rem'; ic.textContent = f.icon;
+  const h = document.createElement('div'); h.style.cssText = 'font-weight:700;font-size:1.1rem;margin:6px 0'; h.textContent = f.title;
+  const p = document.createElement('div'); p.style.cssText = 'font-size:.9rem;opacity:.85;white-space:pre-wrap'; p.textContent = f.text;
+  const a = document.createElement('a'); a.href = '/?src=repondant-clos'; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'Créer mon propre questionnaire avec Noria Statistique';
+  a.style.cssText = 'display:inline-block;margin-top:14px;font-size:.8rem;color:#00d4aa';
+  box.append(ic, h, p, a);
 }
 
 function startAttemptTimer() {

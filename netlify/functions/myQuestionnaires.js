@@ -165,7 +165,7 @@ exports.handler = async (event) => {
       const baseTitle = String(sd.title || 'Questionnaire').replace(/ \(copie\)$/, '');
       const settings = Object.assign({}, sd.settings || {}, { isVisible: true, closesAt: '', maxResponses: 0 });
       await db.collection('questionnaires').doc(newQid).set({
-        qid: newQid, title: (baseTitle + ' (copie)').slice(0, 500), variables: sd.variables || '[]', description: sd.description || '',
+        qid: newQid, title: (baseTitle + ' (copie)').slice(0, 500), variables: sd.variables || '[]', description: sd.description || '', closedMessage: sd.closedMessage || '',
         created_at: createdAt, owner_uid: uid, settings,
       });
       await db.collection('questionnaire_admin').doc(newQid).set({ admin_token: adminToken, owner_uid: uid, created_at: createdAt });
