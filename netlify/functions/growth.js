@@ -18,7 +18,7 @@ if (!admin.apps.length) {
 }
 const db = admin.firestore();
 
-const ADMIN_UIDS = new Set(['SBATLA0GmVbeYWWpWrPoRTTveb32', '0f9FMESHK6gq5Gl77tquCETbFow1']);
+const ADMIN_UIDS = require('./_security').adminUids();
 
 // Catalogue des quêtes hebdomadaires — fixe côté serveur, jamais fourni par le
 // client. Chaque quête est vérifiée à partir de données déjà journalisées par

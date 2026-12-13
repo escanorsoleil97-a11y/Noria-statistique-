@@ -2,7 +2,7 @@ const admin = require('firebase-admin');
 const crypto = require('crypto');
 if (!admin.apps.length) admin.initializeApp({ credential: admin.credential.cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT)) });
 const db = admin.firestore();
-const ADMIN_UIDS = new Set(['SBATLA0GmVbeYWWpWrPoRTTveb32', '0f9FMESHK6gq5Gl77tquCETbFow1']);
+const ADMIN_UIDS = require('./_security').adminUids();
 const PLANS = {
   standard: { label: '10 000 FCFA', credits: 100, prixFCFA: 10000 },
   professionnel: { label: '25 000 FCFA', credits: 500, prixFCFA: 25000 },

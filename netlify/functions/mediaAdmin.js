@@ -3,7 +3,7 @@ const cloudinary = require('cloudinary').v2;
 if (!admin.apps.length) admin.initializeApp({ credential: admin.credential.cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT)) });
 const db = admin.firestore();
 cloudinary.config({ cloud_name: process.env.CLOUDINARY_CLOUD_NAME, api_key: process.env.CLOUDINARY_API_KEY, api_secret: process.env.CLOUDINARY_API_SECRET });
-const ADMINS = new Set(['SBATLA0GmVbeYWWpWrPoRTTveb32', '0f9FMESHK6gq5Gl77tquCETbFow1']);
+const ADMINS = require('./_security').adminUids();
 const HEADERS = { 'Access-Control-Allow-Origin': (process.env.URL || process.env.DEPLOY_URL || 'https://stat-analyse-pro.netlify.app','https://pstat-pro-all.netlify.app').replace(/\/$/, ''), 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Content-Type': 'application/json' };
 function out(statusCode, body) { return { statusCode, headers: HEADERS, body: JSON.stringify(body) }; }
 async function verify(event) { const h = event.headers.authorization || event.headers.Authorization || ''; if (!h.startsWith('Bearer ')) throw new Error('Token manquant'); const d = await admin.auth().verifyIdToken(h.slice(7), true); if (!ADMINS.has(d.uid)) throw new Error('Accès refusé'); const s = await db.collection('users').doc(d.uid).get(); if (!s.exists || !['admin','adnim'].includes(s.data().role || '')) throw new Error('Rôle admin requis'); return d.uid; }

@@ -144,10 +144,27 @@ function clientIp(event){
 
 function preflight(event){return {statusCode:204,headers:securityHeaders(originOf(event)),body:''}}
 
+// Anciens comptes admin : conservés sous forme d'EMPREINTES (SHA-256), jamais en clair dans le code.
+// Nouveaux admins : variable Netlify ADMIN_UIDS (identifiants séparés par des virgules).
+// ADMIN_LEGACY_DISABLED=1 désactive les anciens comptes (à faire une fois les nouveaux comptes en place).
+const LEGACY_ADMIN_HASHES=new Set([
+  'd1c223bfa53a2635fe602134b85cbed43558de813ad55ba6b11656ca253c1ed0',
+  '66e8045eb810243a8abce203f577a58f599d4b6e14395c94f254d3d032f373af'
+]);
 function adminUids(){
-  const fromEnv=(process.env.ADMIN_UIDS||'').split(',').map(s=>s.trim()).filter(Boolean);
-  const defaults=['SBATLA0GmVbeYWWpWrPoRTTveb32','0f9FMESHK6gq5Gl77tquCETbFow1'];
-  return new Set(fromEnv.length ? fromEnv : defaults);
+  const crypto=require('crypto');
+  const fromEnv=new Set((process.env.ADMIN_UIDS||'').split(',').map(s=>s.trim()).filter(Boolean));
+  const legacyOff=process.env.ADMIN_LEGACY_DISABLED==='1';
+  return {
+    has(uid){
+      const u=String(uid||'');
+      if(!u) return false;
+      if(fromEnv.has(u)) return true;
+      if(legacyOff) return false;
+      return LEGACY_ADMIN_HASHES.has(crypto.createHash('sha256').update(u).digest('hex'));
+    },
+    get size(){return fromEnv.size+(legacyOff?0:LEGACY_ADMIN_HASHES.size)}
+  };
 }
 module.exports={
   allowedOrigins,originOf,assertOrigin,securityHeaders,body,

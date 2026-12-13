@@ -23,7 +23,7 @@ const UPGRADE_PLAN_CONFIG = {
 
 // ── UID admin autorisé (double sécurité avec role Firestore) ─────────────────
 // UIDs admins autorisés
-const ADMIN_UIDS = new Set(((process.env.ADMIN_UIDS||'SBATLA0GmVbeYWWpWrPoRTTveb32,0f9FMESHK6gq5Gl77tquCETbFow1')).split(',').map(s=>s.trim()).filter(Boolean));
+const ADMIN_UIDS = require('./_security').adminUids();
 
 // ── Plans valides ────────────────────────────────────────────────────────────
 const VALID_PLANS = ['gratuit', 'standard', 'avance', 'professionnel', 'premium', 'institution', 'ecole', 'hopital_district', 'centre_sante', 'pharmacie'];
@@ -684,6 +684,25 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
       }
 
       // ═══════════════ MODULE AMBASSADEURS ═══════════════
+
+      // Donner / retirer le rôle admin (custom claim `admin`) à un compte existant, par e-mail.
+      // Le claim sert aux règles Firestore ; les fonctions serveur lisent ADMIN_UIDS (variable Netlify).
+      case 'setAdminClaim': {
+        const email = String((payload && payload.email) || '').trim().toLowerCase();
+        const makeAdmin = !!(payload && payload.admin);
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+          return { statusCode: 400, headers, body: JSON.stringify({ error: 'E-mail invalide.' }) };
+        }
+        let rec;
+        try { rec = await admin.auth().getUserByEmail(email); }
+        catch (_e) { return { statusCode: 404, headers, body: JSON.stringify({ error: 'Aucun compte avec cet e-mail.' }) }; }
+        if (!makeAdmin && rec.uid === callerUid) {
+          return { statusCode: 400, headers, body: JSON.stringify({ error: 'Vous ne pouvez pas retirer votre propre rôle admin.' }) };
+        }
+        await admin.auth().setCustomUserClaims(rec.uid, Object.assign({}, rec.customClaims || {}, { admin: makeAdmin }));
+        await db.collection('admin_audit').add({ action: 'setAdminClaim', admin: makeAdmin, target: rec.uid, by: callerUid, at: new Date().toISOString() });
+        return { statusCode: 200, headers, body: JSON.stringify({ ok: true, uid: rec.uid, admin: makeAdmin, note: 'Le compte doit se reconnecter pour que le rôle soit pris en compte. Pour les fonctions serveur, ajoutez aussi son identifiant dans ADMIN_UIDS (Netlify).' }) };
+      }
 
       // Réglages du programme ambassadeur (taux de commission, chimis d'activation par pack)
       case 'ambassadorGetProgram': {

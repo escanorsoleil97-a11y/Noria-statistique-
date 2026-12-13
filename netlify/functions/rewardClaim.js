@@ -2,7 +2,7 @@ const admin=require('firebase-admin');
 if(!admin.apps.length)admin.initializeApp({credential:admin.credential.cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT))});
 const db=admin.firestore();
 const H={'Access-Control-Allow-Origin':(process.env.URL || process.env.DEPLOY_URL || 'https://stat-analyse-pro.netlify.app','https://pstat-pro-all.netlify.app').replace(/\/$/, ''),'Access-Control-Allow-Headers':'Content-Type, Authorization','Access-Control-Allow-Methods':'POST,OPTIONS','Content-Type':'application/json'};
-const ADMINS=new Set(['SBATLA0GmVbeYWWpWrPoRTTveb32','0f9FMESHK6gq5Gl77tquCETbFow1']);
+const ADMINS=require('./_security').adminUids();
 const CFG={standard:{period:'quarter',label:'Bonus d’usage — 3 jours de LumiStreaming ou petit bonus'},professionnel:{period:'month',label:'Bonus d’usage — 3 à 7 jours de LumiStreaming ou 1 à 2 Go'},premium:{period:'month',label:'Bonus d’usage — 3 à 7 jours de LumiStreaming ou 1 à 2 Go'}};
 function out(statusCode,body){return{statusCode,headers:H,body:JSON.stringify(body)}}
 function periodKey(kind){const d=new Date();return kind==='quarter'?d.getFullYear()+'-T'+(Math.floor(d.getMonth()/3)+1):d.toISOString().slice(0,7)}

@@ -15,7 +15,7 @@ if (!admin.apps.length) {
 const db = admin.firestore();
 const sec = require('./_security');
 
-const ADMIN_UIDS = new Set(['SBATLA0GmVbeYWWpWrPoRTTveb32', '0f9FMESHK6gq5Gl77tquCETbFow1']);
+const ADMIN_UIDS = require('./_security').adminUids();
 const ALLOWED = new Set(['list','submit','admin.list','admin.get','admin.save','admin.delete','admin.toggleActive']);
 
 const ipHits = new Map();

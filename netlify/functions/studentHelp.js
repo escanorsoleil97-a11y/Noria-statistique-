@@ -3,7 +3,7 @@ if(!admin.apps.length)admin.initializeApp({credential:admin.credential.cert(JSON
 const db=admin.firestore();
 const CLOUDINARY=require('cloudinary').v2;
 CLOUDINARY.config({cloud_name:process.env.CLOUDINARY_CLOUD_NAME,api_key:process.env.CLOUDINARY_API_KEY,api_secret:process.env.CLOUDINARY_API_SECRET});
-const ADMINS=new Set(['SBATLA0GmVbeYWWpWrPoRTTveb32','0f9FMESHK6gq5Gl77tquCETbFow1']);
+const ADMINS=require('./_security').adminUids();
 const HEADERS={'Access-Control-Allow-Origin':(process.env.URL || process.env.DEPLOY_URL || 'https://stat-analyse-pro.netlify.app','https://pstat-pro-all.netlify.app').replace(/\/$/, ''),'Access-Control-Allow-Headers':'Content-Type, Authorization','Access-Control-Allow-Methods':'GET,POST,OPTIONS','Content-Type':'application/json'};
 const DEFAULTS={enabled:true,allowedPlans:{standard:false,professionnel:false,premium:true},limits:{standard:1,professionnel:2,premium:3}};
 function out(statusCode,body){return{statusCode,headers:HEADERS,body:JSON.stringify(body)}}

@@ -1,8 +1,0 @@
-# Fichiers internes : jamais servis au public (le code de ces fichiers n'est pas destiné aux visiteurs).
-/netlify/*          /  302
-/functions/*        /  302
-/scripts/*          /  302
-/firestore.rules    /  302
-/package.json       /  302
-/package-lock.json  /  302
-/netlify.toml       /  302

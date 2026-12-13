@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // Noria — estampille un numéro de version unique (AAAA.MM.JJ.HHmm, UTC) dans :
-//   version.json · index.html (APP_VERSION) · sw.js (commentaire, force la mise à jour du service worker)
+//   public/version.json · public/index.html (APP_VERSION) · public/sw.js (commentaire, force la mise à jour du service worker)
 // Usage :  node scripts/bump-version.js            → nouvelle version, mise à jour proposée aux utilisateurs
 //          node scripts/bump-version.js --force    → mise à jour OBLIGATOIRE (écran bloquant pour les anciennes versions)
 // Ne fait jamais échouer un déploiement : en cas de problème il affiche un avertissement et sort avec le code 0.
 const fs = require('fs');
 const path = require('path');
-const root = path.join(__dirname, '..');
+const root = path.join(__dirname, '..', 'public'); // seuls les fichiers publiés sont modifiés
 try {
   const d = new Date();
   const p = (n) => String(n).padStart(2, '0');

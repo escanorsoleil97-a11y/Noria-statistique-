@@ -1,7 +1,7 @@
 const admin=require('firebase-admin');
 if(!admin.apps.length)admin.initializeApp({credential:admin.credential.cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT))});
 const db=admin.firestore();
-const ADMINS=new Set(['SBATLA0GmVbeYWWpWrPoRTTveb32','0f9FMESHK6gq5Gl77tquCETbFow1']);
+const ADMINS=require('./_security').adminUids();
 const H={'Access-Control-Allow-Origin':(process.env.URL || process.env.DEPLOY_URL || 'https://stat-analyse-pro.netlify.app','https://pstat-pro-all.netlify.app').replace(/\/$/, ''),'Access-Control-Allow-Headers':'Content-Type, Authorization','Access-Control-Allow-Methods':'GET,POST,OPTIONS','Content-Type':'application/json'};
 function out(statusCode,body){return{statusCode,headers:H,body:JSON.stringify(body)}}
 function quarter(d){return d.getFullYear()+'-T'+(Math.floor(d.getMonth()/3)+1)}
