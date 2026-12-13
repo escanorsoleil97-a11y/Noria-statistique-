@@ -49,27 +49,42 @@ jobs:
           # 2) Extraction hors dépôt
           WORK="$(mktemp -d)"
           unzip -o -q "$ZIP" -d "$WORK"
+          rm -rf "$WORK/__MACOSX"
 
+          # Racine du projet = dossier qui contient netlify.toml
+          # ET public/index.html (nouvelle structure), ou index.html (ancienne structure).
           SOURCE=""
+          INDEX=""
           for d in "$WORK" "$WORK"/*/ "$WORK"/*/*/; do
             d="${d%/}"
-            if [ -f "$d/index.html" ] && [ -f "$d/netlify.toml" ]; then SOURCE="$d"; break; fi
+            [ -f "$d/netlify.toml" ] || continue
+            if [ -f "$d/public/index.html" ]; then
+              SOURCE="$d"; INDEX="$d/public/index.html"; break
+            elif [ -f "$d/index.html" ]; then
+              SOURCE="$d"; INDEX="$d/index.html"; break
+            fi
           done
           if [ -z "$SOURCE" ]; then
-            echo "::error::index.html + netlify.toml introuvables dans le ZIP."
+            echo "::error::netlify.toml + (public/)index.html introuvables dans le ZIP."
             find "$WORK" -maxdepth 3 -print
             exit 1
           fi
           echo "Source : $SOURCE"
+          echo "Index  : $INDEX"
 
           # 3) Contrôles avant de toucher au dépôt
-          if ! grep -q 'var DATA=\[\];var COLS=\[\];' "$SOURCE/index.html" \
-             || grep -q 'let DATA=\[\];let COLS=\[\];' "$SOURCE/index.html"; then
+          if ! grep -q 'var DATA=\[\];var COLS=\[\];' "$INDEX" \
+             || grep -q 'let DATA=\[\];let COLS=\[\];' "$INDEX"; then
             echo "::error::Correction d'import absente : DATA/COLS doivent être déclarés avec var (v3 ou plus récent)."
             exit 1
           fi
           if [ ! -f "$SOURCE/netlify/functions/admin.js" ]; then
             echo "::error::netlify/functions/admin.js manquant."
+            exit 1
+          fi
+          # Avec la structure public/, netlify.toml doit publier "public"
+          if [ -f "$SOURCE/public/index.html" ] && ! grep -Eq '^[[:space:]]*publish[[:space:]]*=[[:space:]]*"public"' "$SOURCE/netlify.toml"; then
+            echo "::error::netlify.toml doit contenir publish = \"public\"."
             exit 1
           fi
 
@@ -85,7 +100,7 @@ jobs:
             }
             console.log(n+" scripts vérifiés, "+bad+" erreur(s)");
             process.exit(bad?1:0);
-          ' "$SOURCE/index.html"
+          ' "$INDEX"
 
           # 4) Remplacement du contenu (le ZIP n'est pas republié)
           git config user.name "Noria Bot"
