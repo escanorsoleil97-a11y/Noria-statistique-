@@ -1,4 +1,4 @@
-// build: 2026.12.12.2031
+// build: 2026.12.13.0140
 // Service worker minimal : aucune mise en cache, aucune interception de requêtes.
 // À chaque changement d'une ligne de ce fichier (voir « build » ci-dessus, estampillé par
 // scripts/bump-version.js), le navigateur installe la nouvelle version, qui prend la main aussitôt.

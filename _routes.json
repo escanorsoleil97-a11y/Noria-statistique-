@@ -1,1 +1,14 @@
-{"version":1,"include":["/.netlify/functions/*"],"exclude":[]}
+{
+  "version": 1,
+  "include": [
+    "/.netlify/functions/*",
+    "/netlify/*",
+    "/functions/*",
+    "/scripts/*",
+    "/firestore.rules",
+    "/package.json",
+    "/package-lock.json",
+    "/netlify.toml"
+  ],
+  "exclude": []
+}

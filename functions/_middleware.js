@@ -16,8 +16,18 @@ function resolveApiOrigin(env, hostname) {
   return { origin: DEFAULT_API_ORIGIN, source: 'valeur par défaut' };
 }
 
+// Fichiers internes qui ne doivent JAMAIS être servis au public (code des fonctions, règles, configuration).
+// Cloudflare Pages ignore netlify.toml : sans ce filet, ils seraient téléchargeables.
+const BLOCKED_PATHS = /^\/(netlify\/|functions\/|scripts\/|firestore\.rules$|package(-lock)?\.json$|netlify\.toml$|_middleware\.js$|_routes\.json$|_headers$|_redirects$)/i;
+
 export async function onRequest(context) {
   const url = new URL(context.request.url);
+  let path = url.pathname;
+  try { path = decodeURIComponent(path); } catch (_e) {}
+  path = path.replace(/\/{2,}/g, '/');
+  if (BLOCKED_PATHS.test(path)) {
+    return new Response('Not found', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
+  }
   if (!url.pathname.startsWith('/.netlify/functions/')) return context.next();
 
   const { origin: apiOrigin, source } = resolveApiOrigin(context.env, url.hostname);
