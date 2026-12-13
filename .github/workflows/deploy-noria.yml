@@ -110,6 +110,16 @@ jobs:
           find . -mindepth 1 -maxdepth 1 ! -name ".git" ! -name ".github" -exec rm -rf {} +
           cp -a "$SOURCE/." .
 
+          # Cloudflare Pages : publier uniquement public/ (sans toucher au tableau de bord)
+          if [ -f public/index.html ]; then
+            cat > wrangler.toml <<'TOML'
+          name = "noria-statistique"
+          pages_build_output_dir = "public"
+          compatibility_date = "2024-09-01"
+          TOML
+            sed -i 's/^          //' wrangler.toml
+          fi
+
           git add -A
           if git diff --cached --quiet; then
             echo "Aucune modification à enregistrer."
