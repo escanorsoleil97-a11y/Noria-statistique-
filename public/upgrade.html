@@ -49,6 +49,7 @@ const contentEl = document.getElementById('content');
 const optionsEl = document.getElementById('options');
 const subEmail = document.getElementById('sub-email');
 const instrEl = document.getElementById('instructions');
+let onlinePayment = false;
 
 async function init() {
   if (!token) { statusEl.innerHTML = '<div class="error">Lien invalide : token manquant.</div>'; return; }
@@ -61,6 +62,7 @@ async function init() {
     }
     statusEl.style.display = 'none';
     contentEl.style.display = 'block';
+    onlinePayment = !!data.onlinePayment;
     subEmail.textContent = (data.email || '') + ' — palier actuel : ' + (data.currentPlan || 'gratuit');
     if (!data.options.length) {
       optionsEl.innerHTML = '<div class="card"><p style="color:var(--muted);margin:0;">Vous êtes déjà sur le palier le plus élevé disponible via ce lien.</p></div>';
@@ -71,7 +73,7 @@ async function init() {
         '<h3>' + o.label + '</h3>' +
         '<div class="price">' + o.prixDiff.toLocaleString('fr-FR') + ' FCFA</div>' +
         '<div class="credits">📦 ' + o.credits.toLocaleString('fr-FR') + ' chimis inclus (stock plein)</div>' +
-        '<button onclick="choisir(\'' + o.plan + '\',\'' + o.label + '\',' + o.prixDiff + ')">Choisir ' + o.label + '</button>' +
+        '<button onclick="choisir(\'' + o.plan + '\',\'' + o.label + '\',' + o.prixDiff + ')">' + (onlinePayment ? '💳 Payer et passer à ' : 'Choisir ') + o.label + '</button>' +
         '</div>';
     }).join('');
   } catch (e) {
@@ -79,14 +81,52 @@ async function init() {
   }
 }
 
-function choisir(plan, label, prix) {
-  optionsEl.querySelectorAll('button').forEach(function(b){ b.disabled = true; b.style.opacity = '0.5'; });
+function manuel(plan, label, prix) {
   instrEl.style.display = 'block';
   instrEl.innerHTML =
     '✅ Palier choisi : <b>' + label + '</b> — ' + prix.toLocaleString('fr-FR') + ' FCFA<br><br>' +
     'Effectuez le paiement via votre moyen habituel (Mobile Money / autre), puis envoyez la confirmation à l\'administrateur avec la référence :<br>' +
     '<code style="background:var(--surface);padding:4px 8px;border-radius:6px;display:inline-block;margin-top:6px;">' + token.substring(0,12) + '…</code><br><br>' +
     'Votre compte sera mis à niveau dès réception du paiement.';
+}
+
+// Paiement en ligne (EasyTransact) : le montant est recalculé côté serveur à partir du jeton.
+async function choisir(plan, label, prix) {
+  const buttons = optionsEl.querySelectorAll('button');
+  buttons.forEach(function(b){ b.disabled = true; b.style.opacity = '0.5'; });
+  if (!onlinePayment) { manuel(plan, label, prix); return; }
+  instrEl.style.display = 'block';
+  instrEl.textContent = 'Préparation du paiement sécurisé…';
+  try {
+    const r = await fetch('/.netlify/functions/easyTransact', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'create', product: 'upgrade', token: token, plan: plan })
+    });
+    let d = {};
+    try { d = await r.json(); } catch (_) { d = { ok: false, error: 'Réponse invalide du serveur.' }; }
+    if (d.ok && d.url && /^https:\/\//i.test(d.url)) {
+      try { localStorage.setItem('noria_pay_last', d.ref); } catch (_) {}
+      instrEl.textContent = 'Redirection vers la page de paiement…';
+      window.location.assign(d.url);
+      return;
+    }
+    instrEl.innerHTML = '<div style="color:#f87171;margin-bottom:10px">❌ ' + String(d.error || 'Paiement en ligne indisponible.').replace(/[<>&]/g, '') + '</div>';
+  } catch (e) {
+    instrEl.innerHTML = '<div style="color:#f87171;margin-bottom:10px">❌ Connexion impossible. Réessayez.</div>';
+  }
+  const again = document.createElement('div');
+  again.style.marginTop = '8px';
+  const btnManual = document.createElement('button');
+  btnManual.textContent = 'Payer autrement (paiement manuel)';
+  btnManual.onclick = function () { manuel(plan, label, prix); };
+  const btnRetry = document.createElement('button');
+  btnRetry.textContent = 'Réessayer le paiement en ligne';
+  btnRetry.style.marginTop = '8px';
+  btnRetry.onclick = function () { choisir(plan, label, prix); };
+  again.appendChild(btnRetry); again.appendChild(btnManual);
+  btnManual.style.marginTop = '8px';
+  instrEl.appendChild(again);
 }
 
 init();

@@ -38,7 +38,7 @@ async function saveNote(uid,payload,id){
   };
   if(!data.eleve) throw Object.assign(new Error('Nom de l’élève requis'),{status:400});
   if(!data.matiere) throw Object.assign(new Error('Matière requise'),{status:400});
-  if(id){const ref=notesCol(uid).doc(id);const old=await ref.get();if(!old.exists())throw Object.assign(new Error('Note introuvable'),{status:404});await ref.set(data,{merge:true});return docData(await ref.get())}
+  if(id){const ref=notesCol(uid).doc(id);const old=await ref.get();if(!old.exists)throw Object.assign(new Error('Note introuvable'),{status:404});await ref.set(data,{merge:true});return docData(await ref.get())}
   data.createdAt=admin.firestore.FieldValue.serverTimestamp();
   const ref=await notesCol(uid).add(data);return docData(await ref.get());
 }
@@ -114,7 +114,7 @@ exports.handler=async(event)=>{
     if(action==='notes.save') return out(200,{ok:true,item:await saveNote(uid,body.payload||{},cleanString(body.id,120)||null)},origin);
     if(action==='notes.delete'){
       const id=cleanString(body.id,120); if(!id)return out(400,{error:'Identifiant requis'},origin);
-      const ref=notesCol(uid).doc(id); const s=await ref.get(); if(!s.exists())return out(404,{error:'Note introuvable'},origin);
+      const ref=notesCol(uid).doc(id); const s=await ref.get(); if(!s.exists)return out(404,{error:'Note introuvable'},origin);
       await ref.delete(); return out(200,{ok:true,deleted:{id}},origin);
     }
     if(action==='notes.list') return out(200,{ok:true,items:await fetchNotes(uid,filters)},origin);

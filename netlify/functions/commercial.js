@@ -1,4 +1,13 @@
 'use strict';
+// ══════════════════════════════════════════════════════════════════════════════
+// Noria — Gestion commerciale (Business / Pharmacie / Centre de santé / École / District)
+//
+// Espaces (paramètre `instance`) :
+//   '1' (défaut) = Pharmacie — chemin HISTORIQUE commercial/{uid}/… (données existantes intactes)
+//   '0' = Gestion commerciale générique (Business) — commercial/{uid}/spaces/inst0  (base DISTINCTE)
+//   '2','3','4' = Centre de santé / École / Hôpital de district — commercial/{uid}/spaces/inst{n}
+// Accès : mêmes conditions que le front (cf. _qspaces.js) sinon 403 { code:'space_required' }.
+// ══════════════════════════════════════════════════════════════════════════════
 const admin = require('firebase-admin');
 if (!admin.apps.length) {
   if (!process.env.FIREBASE_SERVICE_ACCOUNT) throw new Error('FIREBASE_SERVICE_ACCOUNT manquant');
@@ -6,47 +15,148 @@ if (!admin.apps.length) {
 }
 const db = admin.firestore();
 const sec = require('./_security');
+const { requireSpace, SPACE_OF_INSTANCE } = require('./_qspaces');
 const ALLOWED = new Set(['profile','clients','products','sales','expenses','tasks','invoices','dashboard','stockAdjust','importBatch']);
 const LIMITS = { clients:1000, products:1000, sales:2000, expenses:2000, tasks:1000, invoices:2000 };
-const ipHits = new Map();
-function rate(ip){ const now=Date.now(), a=(ipHits.get(ip)||[]).filter(t=>now-t<60000); if(a.length>=90)return false; a.push(now); ipHits.set(ip,a); return true; }
+// Champ de tri (décroissant) AVANT limit — sinon l'échantillon serait arbitraire.
+const ORDER_FIELD = { clients:'createdAt', products:'createdAt', sales:'date', expenses:'date', tasks:'createdAt', invoices:'date' };
+const INSTANCES = ['0','1','2','3','4'];
+const IMPORT_MAX_ROWS = 500;     // lignes par requête
+const COMMIT_MAX = 400;          // opérations par commit Firestore (plafond dur : 500)
+const DASH_CAP = 10000;          // lignes maximum lues par agrégat du tableau de bord
 function headers(origin){return sec.securityHeaders(origin);}
 function out(status,body,origin){return {statusCode:status,headers:headers(origin),body:JSON.stringify(body)}}
+function fail(e,origin){
+  const pe=sec.publicError(e);
+  const body={error:pe.message};
+  if(pe.status<500&&e){if(typeof e.code==='string')body.code=e.code;if(e.space)body.space=e.space}
+  return out(pe.status,body,origin);
+}
+function herr(status,message,code){const e=new Error(message);e.status=status;if(code)e.code=code;return e}
 function cleanString(v,max=300){return typeof v==='string'?v.trim().slice(0,max):''}
 function num(v, fallback=0){const n=Number(v);return Number.isFinite(n)?n:fallback}
 function dateIso(v){const d=v?new Date(v):new Date(); return isNaN(d)?new Date().toISOString():d.toISOString()}
-async function auth(event){const h=event.headers?.authorization||event.headers?.Authorization||'';if(!h.startsWith('Bearer '))throw Object.assign(new Error('Authentification requise'),{status:401});try{return (await admin.auth().verifyIdToken(h.slice(7), true)).uid}catch(e){throw Object.assign(new Error('Session invalide ou expirée'),{status:401})}}
-function ownerBase(uid,instance){const inst=['1','2','3','4'].includes(String(instance))?String(instance):'1';return inst==='1'?db.collection('commercial').doc(uid):db.collection('commercial').doc(uid).collection('spaces').doc('inst'+inst)}
+function normInstance(v){
+  if(v===undefined||v===null||v==='')return '1';
+  const s=String(v);
+  if(!INSTANCES.includes(s))throw herr(400,'Instance invalide');
+  return s;
+}
+// '1' = chemin historique ; '0','2','3','4' = commercial/{uid}/spaces/inst{n}
+function ownerBase(uid,instance){const inst=INSTANCES.includes(String(instance))?String(instance):'1';return inst==='1'?db.collection('commercial').doc(uid):db.collection('commercial').doc(uid).collection('spaces').doc('inst'+inst)}
 function ownerRef(uid,col,id,instance){return ownerBase(uid,instance).collection(col).doc(id)}
 function docData(s){return {id:s.id,...s.data()}}
 function cap(v){return Math.max(0,Math.min(10000000,num(v)))}
 function normKey(s){return String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,'')}
 function mapLabel(v,dict){if(!v)return'Non renseigné';const k=normKey(v);return dict[k]||String(v).trim().slice(0,60)}
 
-async function list(uid,col,limit=200,instance){const snap=await ownerBase(uid,instance).collection(col).limit(Math.min(limit,LIMITS[col]||200)).get();return snap.docs.map(docData)}
+async function list(uid,col,limit=200,instance){
+  const n=Math.max(1,Math.min(Math.floor(Number(limit))||200,LIMITS[col]||200));
+  const snap=await ownerBase(uid,instance).collection(col).orderBy(ORDER_FIELD[col]||'createdAt','desc').limit(n).get();
+  return snap.docs.map(docData);
+}
+/** Lecture paginée (tri décroissant, curseur = dernier document) bornée par `capRows`. */
+async function fetchPaged(baseQuery,orderField,capRows,fields){
+  const rows=[]; let last=null, more=false;
+  while(rows.length<capRows){
+    const size=Math.min(1000,capRows-rows.length);
+    let q=baseQuery.orderBy(orderField,'desc'); if(last)q=q.startAfter(last);
+    if(fields)q=q.select(...fields);
+    const snap=await q.limit(size).get();
+    snap.docs.forEach(d=>rows.push(docData(d)));
+    if(snap.size<size){more=false;break}
+    last=snap.docs[snap.docs.length-1]; more=true;
+  }
+  return {rows,truncated:more&&rows.length>=capRows};
+}
+
+// ── Schémas (liste blanche de champs par collection ; createdAt/ownerUid toujours côté serveur) ──
+const S=(max)=>v=>cleanString(v,max);
+const INTCAP=v=>Math.floor(cap(v));
+const DATE_NOW=v=>dateIso(v);
+const DATE_OPT=v=>v?dateIso(v):'';
+const ENUM=(vals,def)=>v=>{const x=String(v==null?'':v).toLowerCase();return vals.includes(x)?x:def};
+const SCHEMA={
+  clients:{required:['name'],fields:{name:S(160),phone:S(50),email:S(180),address:S(220),city:S(100),notes:S(1000),sexe:S(10),trancheAge:S(20),anneeScolaire:S(20),classe:S(100),etablissement:S(160)}},
+  products:{required:['name'],fields:{name:S(160),sku:S(80),category:S(100),price:cap,purchasePrice:cap,stock:INTCAP,minStock:INTCAP,expiryDate:DATE_OPT,supplier:S(160),forme:S(60),dosage:S(60),numeroLot:S(80),niveau:S(100),etablissement:S(160)}},
+  expenses:{required:['label'],fields:{label:S(180),amount:cap,category:S(80),date:DATE_NOW,supplier:S(160),paymentMethod:S(60),status:S(60)}},
+  tasks:{required:['title'],fields:{title:S(180),status:ENUM(['todo','done'],'todo'),dueDate:DATE_NOW,clientId:S(100)}},
+  invoices:{required:[],fields:{number:S(80),clientId:S(100),amount:cap,amountHT:cap,vat:cap,amountTTC:cap,status:ENUM(['draft','sent','paid','cancelled'],'draft'),date:DATE_NOW,dueDate:DATE_OPT}}
+};
+const REQ_MSG={name:'Nom requis',label:'Libellé requis',title:'Tâche requise'};
+const REQ_MSG_COL={clients:'Nom client requis',products:'Nom produit requis'};
+// Les ventes forment un JOURNAL : seules ces annotations sont modifiables après coup.
+const SALE_ANNOTATIONS={status:S(60),note:S(500)};
+// Pharmacie / modules : champs de vente acceptés à la création
+const SALE_FIELDS={clientId:S(100),paymentMethod:S(60),typeActivite:S(80),typeFrais:S(80),anneeScolaire:S(20),status:S(60)};
+
 async function save(uid,col,payload,id,instance){
-  if(!LIMITS[col]) throw Object.assign(new Error('Collection interdite'),{status:400});
-  const data={...payload,ownerUid:uid,updatedAt:admin.firestore.FieldValue.serverTimestamp()};
-  if(col==='clients'){data.name=cleanString(data.name,160);if(!data.name)throw Object.assign(new Error('Nom client requis'),{status:400});data.phone=cleanString(data.phone,50);data.email=cleanString(data.email,180);data.city=cleanString(data.city,100);data.notes=cleanString(data.notes,1000);data.sexe=cleanString(data.sexe,10);data.trancheAge=cleanString(data.trancheAge,20);data.anneeScolaire=cleanString(data.anneeScolaire,20);data.classe=cleanString(data.classe,100);data.etablissement=cleanString(data.etablissement,160);}
-  if(col==='products'){data.name=cleanString(data.name,160);if(!data.name)throw Object.assign(new Error('Nom produit requis'),{status:400});data.sku=cleanString(data.sku,80);data.price=cap(data.price);data.stock=Math.floor(cap(data.stock));data.minStock=Math.floor(cap(data.minStock));data.expiryDate=data.expiryDate?dateIso(data.expiryDate):'';data.supplier=cleanString(data.supplier,160);data.forme=cleanString(data.forme,60);data.dosage=cleanString(data.dosage,60);data.numeroLot=cleanString(data.numeroLot,80);data.niveau=cleanString(data.niveau,100);data.etablissement=cleanString(data.etablissement,160);}
-  if(col==='sales'){data.clientId=cleanString(data.clientId,100);data.productId=cleanString(data.productId,100);data.quantity=Math.floor(cap(data.quantity));data.unitPrice=cap(data.unitPrice);if(data.quantity<1||!data.productId)throw Object.assign(new Error('Produit et quantité requis'),{status:400});data.total=data.quantity*data.unitPrice;data.date=dateIso(data.date);data.paymentMethod=cleanString(data.paymentMethod,60);data.typeActivite=cleanString(data.typeActivite,80);data.typeFrais=cleanString(data.typeFrais,80);data.anneeScolaire=cleanString(data.anneeScolaire,20);}
-  if(col==='expenses'){data.label=cleanString(data.label,180);if(!data.label)throw Object.assign(new Error('Libellé requis'),{status:400});data.amount=cap(data.amount);data.category=cleanString(data.category,80);data.date=dateIso(data.date);data.supplier=cleanString(data.supplier,160);data.paymentMethod=cleanString(data.paymentMethod,60);}
-  if(col==='tasks'){data.title=cleanString(data.title,180);if(!data.title)throw Object.assign(new Error('Tâche requise'),{status:400});data.status= ['todo','done'].includes(data.status)?data.status:'todo';data.dueDate=dateIso(data.dueDate);data.clientId=cleanString(data.clientId,100);}
-  if(col==='invoices'){data.number=cleanString(data.number,80);data.clientId=cleanString(data.clientId,100);data.amount=cap(data.amount);data.status=['draft','sent','paid','cancelled'].includes(data.status)?data.status:'draft';data.date=dateIso(data.date);}
-  if(id){const ref=ownerRef(uid,col,id,instance);const old=await ref.get();if(!old.exists())throw Object.assign(new Error('Élément introuvable'),{status:404});await ref.set(data,{merge:true});return docData(await ref.get())}
+  payload=payload&&typeof payload==='object'&&!Array.isArray(payload)?payload:{};
+  if(col==='sales'){
+    if(!id)throw herr(400,'Les ventes se créent avec produit et quantité.');
+    // Journal financier append-only : annotation (statut / note) uniquement.
+    const keys=Object.keys(payload).filter(k=>k!=='id');
+    if(!keys.length||keys.some(k=>!(k in SALE_ANNOTATIONS)))throw herr(409,'Les ventes sont conservées comme journal financier : seules les annotations (statut, note) sont modifiables. Utilisez une correction/annulation.','sale_immutable');
+    const ref=ownerRef(uid,'sales',id,instance);const old=await ref.get();if(!old.exists)throw herr(404,'Élément introuvable');
+    const patch={ownerUid:uid,updatedAt:admin.firestore.FieldValue.serverTimestamp()};
+    keys.forEach(k=>{patch[k]=SALE_ANNOTATIONS[k](payload[k])});
+    await ref.set(patch,{merge:true});return docData(await ref.get());
+  }
+  const sch=SCHEMA[col];
+  if(!sch)throw herr(400,'Collection interdite');
+  const data={ownerUid:uid,updatedAt:admin.firestore.FieldValue.serverTimestamp()};
+  for(const [k,fn] of Object.entries(sch.fields)){
+    if(id&&!Object.prototype.hasOwnProperty.call(payload,k))continue; // mise à jour partielle : champs absents conservés
+    data[k]=fn(payload[k]);
+  }
+  for(const k of sch.required){
+    if((!id||Object.prototype.hasOwnProperty.call(payload,k))&&!data[k])throw herr(400,REQ_MSG_COL[col]||REQ_MSG[k]||'Champ requis');
+  }
+  if(id){const ref=ownerRef(uid,col,id,instance);const old=await ref.get();if(!old.exists)throw herr(404,'Élément introuvable');await ref.set(data,{merge:true});return docData(await ref.get())}
   data.createdAt=admin.firestore.FieldValue.serverTimestamp();const ref=await ownerBase(uid,instance).collection(col).add(data);return docData(await ref.get());
 }
 
+// Création d'une vente : stock décrémenté dans la MÊME transaction (journal append-only).
+async function createSale(uid,payload,instance){
+  payload=payload&&typeof payload==='object'?payload:{};
+  const productId=sec.safeId(payload.productId,120), qty=Math.floor(cap(payload.quantity));
+  if(!productId||qty<1)throw herr(400,'Produit et quantité requis');
+  const pRef=ownerRef(uid,'products',productId,instance);
+  const sRef=ownerRef(uid,'sales',db.collection('_').doc().id,instance);
+  const result=await db.runTransaction(async tx=>{
+    const ps=await tx.get(pRef);
+    if(!ps.exists)throw herr(404,'Produit introuvable','product_not_found');
+    const p=ps.data();
+    if(num(p.stock)<qty)throw herr(400,`Stock insuffisant (${num(p.stock)} disponible)`,'stock_insufficient');
+    const requestedUnitPrice=num(payload.unitPrice,0);
+    const unitPrice=requestedUnitPrice>0?requestedUnitPrice:num(p.price);
+    const discount=cap(payload.discount);
+    const sale={ownerUid:uid,productId,quantity:qty,unitPrice,discount,total:Math.max(0,qty*unitPrice-discount),date:dateIso(payload.date),createdAt:admin.firestore.FieldValue.serverTimestamp(),updatedAt:admin.firestore.FieldValue.serverTimestamp()};
+    for(const [k,fn] of Object.entries(SALE_FIELDS)){const v=fn(payload[k]);if(v!==''||k!=='status')sale[k]=v}
+    tx.set(sRef,sale);
+    tx.update(pRef,{stock:Math.floor(num(p.stock)-qty),updatedAt:admin.firestore.FieldValue.serverTimestamp()});
+    return {remaining:Math.floor(num(p.stock)-qty)};
+  });
+  return {item:docData(await sRef.get()),stockRemaining:result.remaining};
+}
+
+const sid=v=>{const x=cleanString(v,120);return /^[A-Za-z0-9_-]{1,120}$/.test(x)?x:null};
+/**
+ * Import par lots : CRÉATION SEULE (un identifiant existant est refusé, jamais écrasé).
+ * Ventes importées : journal historique — le stock n'est PAS modifié (le stock s'importe
+ * avec la feuille Produits ; rejouer des ventes passées sur le stock actuel le fausserait).
+ * Plusieurs commits de ≤ COMMIT_MAX opérations ; renvoie le compte réellement importé.
+ */
 async function importBatch(uid,col,rows,instance){
   const allowed=['clients','products','sales','expenses','invoices','tasks'];
-  if(!allowed.includes(col)||!Array.isArray(rows)||rows.length>500) throw Object.assign(new Error('Import invalide : maximum 500 lignes par envoi.'),{status:400});
+  if(!allowed.includes(col)||!Array.isArray(rows)||rows.length>IMPORT_MAX_ROWS) throw herr(400,'Import invalide : maximum '+IMPORT_MAX_ROWS+' lignes par envoi.');
   const isBlankRow=raw=>raw&&typeof raw==='object'&&Object.values(raw).every(v=>v===null||v===undefined||String(v).trim()==='');
   const normalized=[]; const errors=[];
   rows.forEach((raw,index)=>{
     if(isBlankRow(raw)) return; // Les lignes vides du modèle sont normales et ne doivent jamais bloquer l'import.
     try{
       const p={}; const src=raw&&typeof raw==='object'?raw:{};
-      const safeId=v=>{const x=cleanString(v,120);return /^[A-Za-z0-9_-]{1,120}$/.test(x)?x:null};
+      const safeId=sid;
       if(col==='clients'){
         p.name=cleanString(src.name,160); p.phone=cleanString(src.phone,50); p.email=cleanString(src.email,180); p.address=cleanString(src.address,220); p.city=cleanString(src.city,100); p.notes=cleanString(src.notes,1000); p.sexe=cleanString(src.sexe,10); p.trancheAge=cleanString(src.trancheAge,20); p.anneeScolaire=cleanString(src.anneeScolaire,20); p.classe=cleanString(src.classe,100); p.etablissement=cleanString(src.etablissement,160);
         if(!p.name) throw Error('Nom client requis'); p.id=safeId(src.id);
@@ -66,39 +176,57 @@ async function importBatch(uid,col,rows,instance){
         p.number=cleanString(src.number,80); p.clientId=cleanString(src.clientId,100); p.amount=cap(src.amount||src.amountTTC||src.amountHT); p.amountHT=cap(src.amountHT); p.vat=cap(src.vat); p.amountTTC=cap(src.amountTTC); p.date=dateIso(src.date); p.dueDate=src.dueDate?dateIso(src.dueDate):''; p.status=['draft','sent','paid','cancelled'].includes(String(src.status).toLowerCase())?String(src.status).toLowerCase():'draft';
         if(!p.number) throw Error('Numéro de facture requis'); p.id=safeId(src.id);
       }
-      normalized.push(p);
+      normalized.push({p,index});
     }catch(e){ errors.push({row:index+1,error:e.message||'Ligne invalide'}); }
   });
-  if(!normalized.length) return {imported:0,skipped:errors.length,errors:errors.slice(0,20)};
-  const batch=db.batch(); const seen=new Set();
-  normalized.forEach(p=>{
-    let id=p.id;
-    if(!id||seen.has(col+':'+id)) id=db.collection('_').doc().id;
-    seen.add(col+':'+id); delete p.id;
-    const ref=ownerRef(uid,col,id,instance);
-    batch.set(ref,{...p,ownerUid:uid,createdAt:admin.firestore.FieldValue.serverTimestamp(),updatedAt:admin.firestore.FieldValue.serverTimestamp()});
-  });
-  await batch.commit();
-  return {imported:normalized.length,skipped:errors.length,errors:errors.slice(0,20)};
+  if(!normalized.length) return {imported:0,skipped:errors.length,errors:errors.slice(0,20),stockEffect:false};
+  // Identifiants : doublons dans le fichier et documents déjà existants refusés (création seule).
+  const plan=[]; const seen=new Set();
+  for(const {p,index} of normalized){
+    const id=p.id||db.collection('_').doc().id; delete p.id;
+    if(seen.has(id)){errors.push({row:index+1,error:'Identifiant en double dans le fichier'});continue}
+    seen.add(id); plan.push({id,p,index,explicit:id!==undefined&&!!(arguments.length&&true)});
+  }
+  const explicitRows=normalized.filter(n=>n.p.id===undefined);
+  void explicitRows;
+  const refs=plan.map(x=>ownerRef(uid,col,x.id,instance));
+  const existing=new Set();
+  for(let i=0;i<refs.length;i+=300){
+    const snaps=await db.getAll(...refs.slice(i,i+300));
+    snaps.forEach(s=>{if(s.exists)existing.add(s.id)});
+  }
+  const toWrite=[];
+  plan.forEach((x,i)=>{ if(existing.has(x.id)) errors.push({row:x.index+1,error:'Identifiant déjà existant : ligne ignorée (import en création seule)'}); else toWrite.push({x,ref:refs[i]}); });
+  let imported=0;
+  for(let i=0;i<toWrite.length;i+=COMMIT_MAX){
+    const batch=db.batch();
+    toWrite.slice(i,i+COMMIT_MAX).forEach(({x,ref})=>{ batch.create(ref,{...x.p,ownerUid:uid,createdAt:admin.firestore.FieldValue.serverTimestamp(),updatedAt:admin.firestore.FieldValue.serverTimestamp()}); });
+    await batch.commit();
+    imported+=Math.min(COMMIT_MAX,toWrite.length-i);
+  }
+  errors.sort((a,b)=>a.row-b.row);
+  return {imported,skipped:errors.length,errors:errors.slice(0,20),stockEffect:false};
 }
-async function remove(uid,col,id,instance){if(!LIMITS[col]||!id)throw Object.assign(new Error('Suppression invalide'),{status:400});const ref=ownerRef(uid,col,id,instance);const s=await ref.get();if(!s.exists())throw Object.assign(new Error('Élément introuvable'),{status:404});await ref.delete();return {id}}
+async function remove(uid,col,id,instance){if(!LIMITS[col]||!id)throw herr(400,'Suppression invalide');const ref=ownerRef(uid,col,id,instance);const s=await ref.get();if(!s.exists)throw herr(404,'Élément introuvable');await ref.delete();return {id}}
 
-exports.handler=async(event)=>{
-  let origin='';
-  try{origin=sec.assertOrigin(event)}catch(e){return out(e.status||403,{error:e.message},sec.originOf(event))}
-  if(event.httpMethod==='OPTIONS')return sec.preflight(event);
-  if(event.httpMethod!=='POST')return out(405,{error:'Méthode non autorisée'},origin);
-  const ip=event.headers?.['x-forwarded-for']?.split(',')[0]?.trim()||'unknown';if(!rate(ip))return out(429,{error:'Trop de requêtes, réessayez dans une minute'},origin);
-  try{
-    await sec.verifyAppCheck(event); const uid=(await sec.verifyAuth(event)).uid; let body; try{body=sec.body(event,250000)}catch(e){return out(e.status||400,{error:e.message},origin)}
-    const action=cleanString(body.action,30);if(!ALLOWED.has(action))return out(400,{error:'Action non autorisée'},origin);
-    const instance=['1','2','3','4'].includes(String(body.instance))?String(body.instance):'1';
-    if(action==='profile'){
-      if(body.mode==='get'){const s=await ownerBase(uid,instance).collection('meta').doc('profile').get();return out(200,{ok:true,profile:s.exists?s.data():{currency:'FCFA',sector:'Commerce'}},origin)}
-      const p={companyName:cleanString(body.profile?.companyName,180),sector:cleanString(body.profile?.sector,120),currency:cleanString(body.profile?.currency,20)||'FCFA',objective:cleanString(body.profile?.objective,1000),updatedAt:admin.firestore.FieldValue.serverTimestamp()};if(!p.companyName)return out(400,{error:'Nom de l’entreprise requis'},origin);await ownerBase(uid,instance).collection('meta').doc('profile').set(p,{merge:true});return out(200,{ok:true,profile:(await ownerBase(uid,instance).collection('meta').doc('profile').get()).data()},origin);
-    }
-    if(action==='dashboard'){
-      const [clients,products,sales,expenses,tasks,invoices]=await Promise.all([list(uid,'clients',200,instance),list(uid,'products',200,instance),list(uid,'sales',500,instance),list(uid,'expenses',500,instance),list(uid,'tasks',200,instance),list(uid,'invoices',300,instance)]);
+/** Tableau de bord : agrégats calculés sur des requêtes par plage de dates (6 derniers mois), pas sur un échantillon arbitraire. */
+async function loadDashboardData(uid,instance){
+  const base=ownerBase(uid,instance);
+  const nowD=new Date();
+  const windowStart=new Date(nowD.getFullYear(),nowD.getMonth()-5,1).toISOString();
+  const [clients,products,sales,expenses,tasks,invoices,recent]=await Promise.all([
+    fetchPaged(base.collection('clients'),'createdAt',LIMITS.clients,['name','classe','sexe','trancheAge','etablissement','createdAt']),
+    fetchPaged(base.collection('products'),'createdAt',LIMITS.products,['name','sku','price','stock','minStock','expiryDate','supplier','etablissement','createdAt']),
+    fetchPaged(base.collection('sales').where('date','>=',windowStart),'date',DASH_CAP,['date','productId','clientId','quantity','total','paymentMethod','typeActivite','typeFrais','anneeScolaire']),
+    fetchPaged(base.collection('expenses').where('date','>=',windowStart),'date',DASH_CAP,['date','amount','category','supplier','paymentMethod']),
+    fetchPaged(base.collection('tasks'),'createdAt',LIMITS.tasks),
+    fetchPaged(base.collection('invoices'),'date',LIMITS.invoices,['date','status','amount','clientId']),
+    base.collection('sales').orderBy('date','desc').limit(10).get()
+  ]);
+  return {clients:clients.rows,products:products.rows,sales:sales.rows,expenses:expenses.rows,tasks:tasks.rows,invoices:invoices.rows,recentSales:recent.docs.map(docData),
+    truncated:!!(clients.truncated||products.truncated||sales.truncated||expenses.truncated||tasks.truncated||invoices.truncated)};
+}
+function buildDashboard(instance,clients,products,sales,expenses,tasks,invoices,recentSales,truncated){
       const now=Date.now(), month=new Date();month.setDate(1);month.setHours(0,0,0,0);
       const salesMonth=sales.filter(x=>new Date(x.date||0)>=month.getTime());
       const expensesMonth=expenses.filter(x=>new Date(x.date||0)>=month.getTime());
@@ -218,34 +346,59 @@ exports.handler=async(event)=>{
         const patientsParTrancheAge=Object.entries(byAge(clients)).map(([trancheAge,count])=>({trancheAge,count})).sort((a,b)=>b.count-a.count);
         district={patientsParEtablissement,activiteParEtablissement,stockParEtablissement,topPathologies,patientsByPeriod,consultationsByPeriod,activiteParType,patientsParSexe,patientsParTrancheAge};
       }
-      return out(200,{ok:true,stats:{clients:clients.length,products:products.length,caMonth:ca,expensesMonth:dep,marginMonth:ca-dep,stockValue,lowStock,pendingTasks:tasks.filter(x=>x.status!=='done').length,unpaidInvoices:invoices.filter(x=>x.status!=='paid'&&x.status!=='cancelled').length},charts:{months,salesByProduct,expensesByCategory,invoiceStatus,stockByProduct,salesByPaymentMethod,expensesByPaymentMethod},pharma,sante,ecole,district,recent:{sales:sales.sort((a,b)=>new Date(b.date||0)-new Date(a.date||0)).slice(0,10),tasks:tasks.sort((a,b)=>new Date(a.dueDate||0)-new Date(b.dueDate||0)).slice(0,10)}},origin);
-    }
+      return {ok:true,stats:{clients:clients.length,products:products.length,caMonth:ca,expensesMonth:dep,marginMonth:ca-dep,stockValue,lowStock,pendingTasks:tasks.filter(x=>x.status!=='done').length,unpaidInvoices:invoices.filter(x=>x.status!=='paid'&&x.status!=='cancelled').length,truncated:!!truncated},charts:{months,salesByProduct,expensesByCategory,invoiceStatus,stockByProduct,salesByPaymentMethod,expensesByPaymentMethod},pharma,sante,ecole,district,recent:{sales:recentSales,tasks:tasks.slice().sort((a,b)=>new Date(a.dueDate||0)-new Date(b.dueDate||0)).slice(0,10)}};
+}
 
+exports.handler=async(event)=>{
+  let origin='';
+  try{origin=sec.assertOrigin(event)}catch(e){return out(e.status||403,{error:e.message},sec.originOf(event))}
+  if(event.httpMethod==='OPTIONS')return sec.preflight(event);
+  if(event.httpMethod!=='POST')return out(405,{error:'Méthode non autorisée'},origin);
+  if(!sec.rateLimit('comm:'+sec.clientIp(event),{limit:90,windowMs:60000}))return out(429,{error:'Trop de requêtes, réessayez dans une minute'},origin);
+  try{
+    await sec.verifyAppCheck(event); const decoded=await sec.verifyAuth(event); const uid=decoded.uid;
+    let body; try{body=sec.body(event,250000)}catch(e){return out(e.status||400,{error:e.message},origin)}
+    const action=cleanString(body.action,30);if(!ALLOWED.has(action))return out(400,{error:'Action non autorisée'},origin);
+    if(!sec.rateLimit('commu:'+uid,{limit:120,windowMs:60000}))return out(429,{error:'Trop de requêtes, réessayez dans une minute'},origin);
+    const instance=normInstance(body.instance);
+    await requireSpace(db,uid,decoded,SPACE_OF_INSTANCE[instance]);
+
+    if(action==='profile'){
+      const base=ownerBase(uid,instance).collection('meta').doc('profile');
+      if(body.mode==='get'){const s=await base.get();return out(200,{ok:true,profile:s.exists?s.data():{currency:'FCFA',sector:'Commerce'}},origin)}
+      const src=(body.payload&&typeof body.payload==='object'?body.payload:null)||(body.profile&&typeof body.profile==='object'?body.profile:{});
+      const p={companyName:cleanString(src.companyName,180),sector:cleanString(src.sector,120),currency:cleanString(src.currency,20)||'FCFA',objective:cleanString(src.objective,1000),updatedAt:admin.firestore.FieldValue.serverTimestamp()};
+      if(!p.companyName)return out(400,{error:'Nom de l’entreprise requis'},origin);
+      await base.set(p,{merge:true});return out(200,{ok:true,profile:(await base.get()).data()},origin);
+    }
+    if(action==='dashboard'){
+      const d=await loadDashboardData(uid,instance);
+      return out(200,buildDashboard(instance,d.clients,d.products,d.sales,d.expenses,d.tasks,d.invoices,d.recentSales,d.truncated),origin);
+    }
     if(action==='importBatch'){
       if(body.mode!=='save')return out(400,{error:'Mode import invalide'},origin);
-      const imp=body.payload||{}, col=cleanString(imp.collection,30), rows=Array.isArray(imp.rows)?imp.rows:[];
+      const imp=body.payload&&typeof body.payload==='object'?body.payload:{}, col=cleanString(imp.collection,30), rows=Array.isArray(imp.rows)?imp.rows:[];
       const result=await importBatch(uid,col,rows,instance);
       return out(200,{ok:true,...result},origin);
     }
     if(action==='stockAdjust'){
       if(body.mode!=='adjust')return out(400,{error:'Opération stock invalide'},origin);
-      const productId=cleanString(body.productId,120), delta=Math.trunc(num(body.delta,0)), reason=cleanString(body.reason,240);
-      if(!productId||!delta||!reason)return out(400,{error:'Produit, variation et motif requis'},origin);
+      const productId=sec.safeId(body.productId,120), delta=Math.trunc(num(body.delta,0)), reason=cleanString(body.reason,240);
+      if(!productId||!delta||!reason||Math.abs(delta)>10000000)return out(400,{error:'Produit, variation et motif requis'},origin);
       const pRef=ownerRef(uid,'products',productId,instance);
-      const result=await db.runTransaction(async tx=>{const ps=await tx.get(pRef);if(!ps.exists())throw Object.assign(new Error('Produit introuvable'),{status:404});const p=ps.data(),next=Math.trunc(num(p.stock)+delta);if(next<0)throw Object.assign(new Error('Stock final négatif interdit'),{status:400});tx.update(pRef,{stock:next,updatedAt:admin.firestore.FieldValue.serverTimestamp()});const lRef=ownerRef(uid,'stockMovements',db.collection('_').doc().id,instance);tx.set(lRef,{ownerUid:uid,productId,delta,reason,createdAt:admin.firestore.FieldValue.serverTimestamp()});return {stock:next};});
+      const result=await db.runTransaction(async tx=>{const ps=await tx.get(pRef);if(!ps.exists)throw herr(404,'Produit introuvable','product_not_found');const p=ps.data(),next=Math.trunc(num(p.stock)+delta);if(next<0)throw herr(400,'Stock final négatif interdit','stock_negative');tx.update(pRef,{stock:next,updatedAt:admin.firestore.FieldValue.serverTimestamp()});const lRef=ownerRef(uid,'stockMovements',db.collection('_').doc().id,instance);tx.set(lRef,{ownerUid:uid,productId,delta,reason,createdAt:admin.firestore.FieldValue.serverTimestamp()});return {stock:next};});
       return out(200,{ok:true,stock:result.stock},origin);
     }
     if(['clients','products','sales','expenses','tasks','invoices'].includes(action)){
       if(body.mode==='list')return out(200,{ok:true,items:await list(uid,action,Number(body.limit)||200,instance)},origin);
-      if(body.mode==='delete'){if(action==='sales')return out(409,{error:'Les ventes sont conservées comme journal financier. Utilisez une correction/annulation plutôt qu’une suppression.'},origin);return out(200,{ok:true,deleted:await remove(uid,action,cleanString(body.id,120),instance)},origin);}
+      if(body.mode==='delete'){if(action==='sales')return out(409,{error:'Les ventes sont conservées comme journal financier. Utilisez une correction/annulation plutôt qu’une suppression.',code:'sale_immutable'},origin);const id=sec.safeId(body.id,120);if(!id)return out(400,{error:'Identifiant invalide'},origin);return out(200,{ok:true,deleted:await remove(uid,action,id,instance)},origin);}
       if(body.mode==='save'){
-        if(action==='sales'&&!body.id){
-          const productId=cleanString(body.payload?.productId,120), qty=Math.floor(cap(body.payload?.quantity));if(!productId||qty<1)return out(400,{error:'Produit et quantité requis'},origin);
-          const pRef=ownerRef(uid,'products',productId,instance);const salePayload={...body.payload};const result=await db.runTransaction(async tx=>{const ps=await tx.get(pRef);if(!ps.exists())throw new Error('Produit introuvable');const p=ps.data();if(num(p.stock)<qty)throw new Error(`Stock insuffisant (${num(p.stock)} disponible)`);const requestedUnitPrice=num(salePayload.unitPrice,0);const unitPrice=requestedUnitPrice>0?requestedUnitPrice:num(p.price);const sRef=ownerRef(uid,'sales',db.collection('_').doc().id,instance);const sale={...salePayload,ownerUid:uid,productId,quantity:qty,unitPrice,total:qty*unitPrice,date:dateIso(salePayload.date),paymentMethod:cleanString(salePayload.paymentMethod,60),typeActivite:cleanString(salePayload.typeActivite,80),typeFrais:cleanString(salePayload.typeFrais,80),anneeScolaire:cleanString(salePayload.anneeScolaire,20),createdAt:admin.firestore.FieldValue.serverTimestamp(),updatedAt:admin.firestore.FieldValue.serverTimestamp()};tx.set(sRef,sale);tx.update(pRef,{stock:Math.floor(num(p.stock)-qty),updatedAt:admin.firestore.FieldValue.serverTimestamp()});return {saleRef:sRef,remaining:Math.floor(num(p.stock)-qty)}});return out(200,{ok:true,item:docData(await result.saleRef.get()),stockRemaining:result.remaining},origin);
-        }
-        return out(200,{ok:true,item:await save(uid,action,body.payload||{},cleanString(body.id,120),instance)},origin);
+        const rawId=cleanString(body.id,120);const id=rawId?sec.safeId(rawId,120):null;
+        if(rawId&&!id)return out(400,{error:'Identifiant invalide'},origin);
+        if(action==='sales'&&!id){const r=await createSale(uid,body.payload,instance);return out(200,{ok:true,item:r.item,stockRemaining:r.stockRemaining},origin);}
+        return out(200,{ok:true,item:await save(uid,action,body.payload,id,instance)},origin);
       }
     }
     return out(400,{error:'Requête commerciale invalide'},origin);
-  }catch(e){console.error('[commercial]',e);return out(e.status||500,{error:e.message||'Erreur serveur'},origin);}
+  }catch(e){console.error('[commercial]',e&&e.message);return fail(e,origin);}
 };

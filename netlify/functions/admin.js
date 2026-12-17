@@ -5,7 +5,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 const admin = require('firebase-admin');
-const { adminUids } = require('./_security');
+const sec = require('./_security');
 
 let INIT_ERROR = null;
 if (!admin.apps.length) {
@@ -15,40 +15,39 @@ if (!admin.apps.length) {
       JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT)
     )});
   } catch (e) {
-    INIT_ERROR = 'Configuration serveur invalide : ' + e.message;
+    console.error('admin: initialisation Firebase Admin impossible :', e && e.message);
+    INIT_ERROR = 'init';
   }
 }
 const db = INIT_ERROR ? null : admin.firestore();
 
-// UIDs admin : variable Netlify ADMIN_UIDS (séparés par des virgules) ou valeurs par défaut.
-const ADMIN_UIDS = adminUids();
-const ADMIN_ROLES = new Set(['admin', 'adnim', 'super_admin']);
+// Admin = sec.isAdmin(decoded) : claim `admin: true` (adminAction setAdminClaim) OU UID listé
+// (ADMIN_UIDS / anciens comptes). L'ancien contrôle users/{uid}.role (avec les valeurs « adnim » et
+// « super_admin » incohérentes avec adminAction) est supprimé : il n'ajoutait pas de sécurité réelle.
+class AuthError extends Error { constructor(status) { super('auth'); this.status = status; } }
 
-// ── Vérification admin ───────────────────────────────────────────────────────
 async function verifyAdmin(token) {
-  if (INIT_ERROR) throw new Error(INIT_ERROR);
-  if (!token) throw new Error('Token manquant');
+  if (INIT_ERROR) throw new AuthError(503);
+  if (!token || typeof token !== 'string' || token.length > 4096) throw new AuthError(403);
   let decoded;
   try {
     decoded = await admin.auth().verifyIdToken(token, true);
   } catch (e) {
-    throw new Error('Session invalide ou expirée (' + (e.code || e.message) + '). Rouvrez Admin depuis Noria Education.');
+    console.warn('admin: jeton refusé (' + (e && e.code || 'erreur') + ')');
+    throw new AuthError(403);
   }
-  if (!ADMIN_UIDS.has(decoded.uid)) {
-    console.error('admin: UID non autorisé ' + decoded.uid + ' — à ajouter dans ADMIN_UIDS si légitime.');
-    throw new Error('Accès refusé.');
-  }
-  const snap = await db.collection('users').doc(decoded.uid).get();
-  const role = String(snap.data()?.role || '').trim().toLowerCase();
-  if (!ADMIN_ROLES.has(role)) {
-    throw new Error('Rôle admin requis : le document users/' + decoded.uid + ' doit avoir role = "admin" (actuel : "' + role + '").');
+  if (!sec.isAdmin(decoded)) {
+    console.warn('admin: accès refusé pour un compte non admin');
+    throw new AuthError(403);
   }
   return decoded.uid;
 }
 
 // ── Charger les stats ────────────────────────────────────────────────────────
 async function loadStats() {
-  const snap = await db.collection('users').get();
+  // Lecture bornée : seuls les 4 champs utiles, plafonnés à STATS_MAX_USERS documents.
+  const STATS_MAX_USERS = 20000;
+  const snap = await db.collection('users').select('plan', 'suspended', 'acqSrc', 'createdAt').limit(STATS_MAX_USERS).get();
   const stats = { total: 0, byPlan: {}, suspended: 0, newThisMonth: 0, bySrc: {} };
   const monthStart = new Date(); monthStart.setDate(1); monthStart.setHours(0,0,0,0);
   snap.docs.forEach(d => {
@@ -63,7 +62,9 @@ async function loadStats() {
     if (plan !== 'gratuit') stats.bySrc[srcKey].payants++;
     if (data.createdAt && new Date(data.createdAt) >= monthStart) stats.newThisMonth++;
   });
-  const PRIX = { standard: 10000, professionnel: 25000, premium: 35000 };
+  stats.truncated = snap.size >= STATS_MAX_USERS;
+  // Estimation au prix catalogue (grille unique _pricing.js).
+  const PRIX = Object.fromEntries(Object.entries(require('./_pricing').PLAN_CONFIG).map(([p, c]) => [p, c.prixFCFA]));
   stats.revenus = Object.entries(PRIX).reduce((s, [p, px]) => s + (stats.byPlan[p]||0)*px, 0);
   return stats;
 }
@@ -92,7 +93,8 @@ function esc(v) {
 }
 
 // ── Générer le HTML du dashboard ─────────────────────────────────────────────
-function buildDashboard(stats, users, uid, alerts) {
+function buildDashboard(stats, users, uid, alerts, token) {
+  const safeToken = JSON.stringify(String(token || '')).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
   const planColors = { gratuit:'#94a3b8', standard:'#60a5fa', professionnel:'#a78bfa', premium:'#fbbf24', institution:'#34d399', centre_sante:'#f97316', ecole:'#22c55e', hopital_district:'#ef4444', pharmacie:'#f59e0b' };
   const planLabels = { gratuit:'🆓 Gratuit', standard:'🥉 Standard', professionnel:'🥈 Professionnel', premium:'🥇 Premium', institution:'🏛️ Institution', centre_sante:'🏥 Centre de santé', ecole:'🏫 École', hopital_district:'🏥 Hôpital de district', pharmacie:'💊 Pharmacie' };
 
@@ -512,11 +514,29 @@ function buildDashboard(stats, users, uid, alerts) {
 
   <!-- PAYMENTS -->
   <div id="pane-payments" class="tab-pane">
-    <div class="card" style="text-align:center;padding:40px">
-      <div style="font-size:2rem;margin-bottom:12px">⏳</div>
-      <p style="color:#64748b;font-size:0.85rem">Paiements disponibles après configuration API.<br>
-      Ajoutez <code style="background:#1e293b;padding:2px 6px;border-radius:4px">NOTCHPAY_PUBLIC_KEY</code> dans Netlify.</p>
+    <div class="card" style="margin-bottom:14px">
+      <div class="section">💳 Paiements en ligne (EasyTransact)</div>
+      <div style="font-size:.75rem;color:#64748b;margin:6px 0 10px;line-height:1.6">
+        Chaque paiement est confirmé auprès de l'API EasyTransact avant activation. <b style="color:#f59e0b">review</b> = incohérence détectée (montant, devise, transaction sans référence…) :
+        vérifiez dans le tableau de bord EasyTransact, puis <b>Valider</b> ou <b>Refuser</b>. Les paiements « pending » sont revérifiés automatiquement toutes les 10 minutes.
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <select id="pay-filter" class="filter" onchange="loadPayments()">
+          <option value="">Tous les statuts</option><option value="review">À vérifier (review)</option><option value="pending">En attente</option>
+          <option value="paid">Payés</option><option value="failed">Échoués</option><option value="expired">Expirés</option>
+          <option value="reversed">Remboursés / annulés</option><option value="rejected">Refusés</option><option value="create_failed">Lien non créé</option>
+        </select>
+        <button class="btn-act btn-green" onclick="loadPayments()">Actualiser</button>
+        <span id="pay-summary" style="font-size:.75rem;color:#94a3b8"></span>
+      </div>
     </div>
+    <div class="card" style="overflow-x:auto">
+      <table>
+        <thead><tr><th>Date</th><th>Email</th><th>Achat</th><th>Montant</th><th>Statut</th><th>Référence</th><th>Détail</th><th>Action</th></tr></thead>
+        <tbody id="pay-tbody"><tr><td colspan="8" style="text-align:center;color:#64748b;padding:20px">Chargement…</td></tr></tbody>
+      </table>
+    </div>
+    <div id="pay-msg" class="msg"></div>
   </div>
 
   <!-- ALERTS -->
@@ -604,7 +624,10 @@ function buildDashboard(stats, users, uid, alerts) {
     // stockage local à l'ouverture, puis renouvelé via Firebase (getFreshAdminToken).
     // Toute adresse « ?t=… » résiduelle est effacée de la barre d'adresse.
     if (location.search) { try { history.replaceState(null, '', location.pathname); } catch (_) {} }
-    const TOKEN = localStorage.getItem('sa_admin_token') || '';
+    // Jeton : injecté par le serveur (déjà vérifié), gardé en mémoire uniquement. Il n'est plus lu ni
+    // écrit dans localStorage ; un éventuel ancien jeton persisté par l'application est effacé.
+    try { localStorage.removeItem('sa_admin_token'); } catch (_) {}
+    const TOKEN = ${safeToken};
 
     function switchTab(id, btn) {
       const pane = document.getElementById('pane-' + id);
@@ -632,6 +655,7 @@ function buildDashboard(stats, users, uid, alerts) {
         questionnaires: () => loadQuestionnaires(),
         institutions: () => loadInstitutions(),
         alerts: () => loadAlerts(),
+        payments: () => loadPayments(),
         groups: () => loadGroups(),
         ambassadors: () => Promise.all([loadAmbassadors(), loadAmbCommissions(), loadAmbRecruitmentStatus(), loadAmbProgram()]),
         promo: () => loadPromoConfig(),
@@ -764,12 +788,12 @@ function buildDashboard(stats, users, uid, alerts) {
         __adminAuthPromise = import('https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js')
           .then(async ({ initializeApp, getApps }) => {
             const cfg = {
-              apiKey: 'AIzaSyA3pT5-TNZTiOUz3AeMRUBdblucyp0EWSI',
+              apiKey: 'AIzaSyCxyCziyjy-Mof-LBPyQHjH6ov7HWtZlD0',
               authDomain: 'pstat-pro-all.netlify.app',
-              projectId: 'statanalyse-pro',
-              storageBucket: 'statanalyse-pro.firebasestorage.app',
-              messagingSenderId: '548600157788',
-              appId: '1:548600157788:web:c4a4063ad1dc824e75b899'
+              projectId: 'noria-statistique',
+              storageBucket: 'noria-statistique.firebasestorage.app',
+              messagingSenderId: '387894862766',
+              appId: '1:387894862766:web:3cb29cafa6e745cbc0de3f'
             };
             const app = getApps().length ? getApps()[0] : initializeApp(cfg);
             const authMod = await import('https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js');
@@ -1259,13 +1283,95 @@ function buildDashboard(stats, users, uid, alerts) {
       const r = await apiCall('listAlerts', null, {});
       if (!r.ok) { tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#f87171;padding:20px;">Erreur : ' + (r.error||'') + '</td></tr>'; return; }
       if (!r.alerts || !r.alerts.length) { tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#64748b;padding:20px;">Aucune alerte 🎉</td></tr>'; return; }
-      const typeLabel = { usage_burst: '<span style="color:#f87171;font-weight:600;">⚡ usage_burst</span>', device_multi: '<span style="color:#f59e0b;font-weight:600;">📱 device_multi</span>' };
+      const typeLabel = { usage_burst: '<span style="color:#f87171;font-weight:600;">⚡ usage_burst</span>', device_multi: '<span style="color:#f59e0b;font-weight:600;">📱 device_multi</span>', payment_review: '<span style="color:#f59e0b;font-weight:600;">💳 paiement à vérifier</span>', payment_reversed: '<span style="color:#f43f5e;font-weight:600;">💳 paiement remboursé</span>', payment_duplicate: '<span style="color:#f59e0b;font-weight:600;">💳 paiement en double</span>' };
       tbody.innerHTML = r.alerts.map(function(a) {
         const d = a.createdAt ? new Date(a.createdAt).toLocaleString('fr-FR') : '—';
         return '<tr><td>' + d + '</td><td>' + (a.email||a.uid||'—') + '</td><td>' + (typeLabel[a.type]||a.type) + '</td><td>' + (a.detail||'') + '</td>' +
           '<td><button class="btn-act" onclick="resolveAlert(&quot;' + a.id + '&quot;)">✅ Traité</button></td></tr>';
       }).join('');
     }
+
+    // ── Paiements en ligne (EasyTransact) ──
+    function payMsg(text, ok) {
+      const el = document.getElementById('pay-msg');
+      if (!el) return;
+      el.textContent = text;
+      el.className = 'msg ' + (ok ? 'ok' : 'err');
+      el.style.display = 'block';
+      setTimeout(function(){ el.style.display = 'none'; }, ok ? 3000 : 9000);
+    }
+    async function loadPayments() {
+      const tbody = document.getElementById('pay-tbody');
+      if (!tbody) return;
+      tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:#64748b;padding:20px">Chargement…</td></tr>';
+      const filter = (document.getElementById('pay-filter') || {}).value || '';
+      const r = await apiCall('listPayments', null, { status: filter });
+      if (!r.ok) { tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:#f87171;padding:20px">Erreur : ' + escapeUserValue(r.error || '') + '</td></tr>'; return; }
+      const list = r.payments || [];
+      const paid = list.filter(function(p){ return p.status === 'paid'; });
+      const total = paid.reduce(function(s, p){ return s + (Number(p.providerAmount != null ? p.providerAmount : p.amount) || 0); }, 0);
+      const review = list.filter(function(p){ return p.status === 'review'; }).length;
+      const sum = document.getElementById('pay-summary');
+      if (sum) sum.textContent = list.length + ' paiement(s) affiché(s) · ' + paid.length + ' payé(s) = ' + total.toLocaleString('fr-FR') + ' XAF' + (review ? ' · ⚠️ ' + review + ' à vérifier' : '');
+      if (!list.length) { tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:#64748b;padding:20px">Aucun paiement.</td></tr>'; return; }
+      const colors = { paid: '#10b981', pending: '#38bdf8', review: '#f59e0b', failed: '#f87171', expired: '#94a3b8', reversed: '#f43f5e', rejected: '#f87171', create_failed: '#94a3b8', creating: '#94a3b8' };
+      tbody.innerHTML = list.map(function(p) {
+        const ref = escapeUserValue(p.ref);
+        const d = p.createdAt ? new Date(p.createdAt).toLocaleString('fr-FR') : '—';
+        const amount = Number(p.amount || 0).toLocaleString('fr-FR') + ' XAF' + (p.providerAmount != null && Number(p.providerAmount) !== Number(p.amount) ? '<br><small style="color:#f59e0b">reçu : ' + escapeUserValue(p.providerAmount) + '</small>' : '');
+        const details = [
+          p.providerStatus ? 'EasyTransact : ' + escapeUserValue(p.providerStatus) : '',
+          p.reviewReason ? '⚠️ ' + escapeUserValue(p.reviewReason) : '',
+          p.lastCheckError ? '❌ ' + escapeUserValue(p.lastCheckError) : '',
+          p.status === 'paid' && !p.postDone ? '⏳ parrainage/commission en attente' + (p.postError ? ' : ' + escapeUserValue(p.postError) : '') : '',
+          p.lastWebhookAt ? 'Webhook ' + new Date(p.lastWebhookAt).toLocaleString('fr-FR') + ' (' + escapeUserValue(p.lastWebhookSignature || '') + ')' : '',
+          p.fulfilledBy && p.fulfilledBy !== 'easytransact' ? 'Validé par ' + escapeUserValue(p.fulfilledBy) : ''
+        ].filter(Boolean).join('<br>');
+        let actions = '<button class="btn-act" data-pay-act="recheck" data-ref="' + ref + '" title="Revérifier auprès d’EasyTransact">🔄</button>';
+        if (['review', 'pending', 'expired', 'failed'].indexOf(p.status) >= 0) {
+          actions += '<button class="btn-act btn-green" data-pay-act="approve" data-ref="' + ref + '" title="Valider manuellement">✅</button>';
+        }
+        if (['review', 'pending', 'expired', 'failed'].indexOf(p.status) >= 0) {
+          actions += '<button class="btn-act btn-red" data-pay-act="reject" data-ref="' + ref + '" title="Refuser">⛔</button>';
+        }
+        return '<tr><td>' + d + '</td><td>' + escapeUserValue(p.email || p.uid || '—') + '</td><td>' + escapeUserValue(p.label || p.product) + '</td>' +
+          '<td style="white-space:nowrap">' + amount + '</td>' +
+          '<td><b style="color:' + (colors[p.status] || '#e2e8f0') + '">' + escapeUserValue(p.status) + '</b></td>' +
+          '<td style="font-family:monospace;font-size:.7rem">' + ref + '</td>' +
+          '<td style="font-size:.72rem;color:#94a3b8;max-width:280px">' + (details || '—') + '</td>' +
+          '<td><div style="display:flex;gap:4px">' + actions + '</div></td></tr>';
+      }).join('');
+    }
+    document.addEventListener('click', async function(ev) {
+      const btn = ev.target && ev.target.closest ? ev.target.closest('[data-pay-act]') : null;
+      if (!btn) return;
+      ev.preventDefault();
+      const ref = btn.getAttribute('data-ref');
+      const act = btn.getAttribute('data-pay-act');
+      btn.disabled = true;
+      try {
+        let r;
+        if (act === 'recheck') {
+          r = await apiCall('recheckPayment', null, { ref: ref });
+        } else if (act === 'approve') {
+          const confirmText = await askInline('Validation MANUELLE du paiement ' + ref + '. Vérifiez d’abord qu’il est bien « Succès » dans le tableau de bord EasyTransact. Tapez VALIDER pour activer l’achat :', '');
+          if (confirmText === null) return;
+          const paidAmount = await askInline('Montant réellement reçu (XAF), tel qu’affiché chez EasyTransact :', '');
+          if (paidAmount === null) return;
+          r = await apiCall('approvePayment', null, { ref: ref, confirm: String(confirmText).trim(), paidAmount: Number(String(paidAmount).replace(/[^0-9.]/g, '')) });
+        } else if (act === 'reject') {
+          const reason = await askInline('Motif du refus (visible dans l’historique admin) :', '');
+          if (reason === null) return;
+          r = await apiCall('rejectPayment', null, { ref: ref, reason: reason });
+        }
+        if (r) payMsg(r.ok ? '✅ ' + (r.msg || 'OK') : '❌ ' + (r.error || 'Erreur'), !!r.ok);
+        if (r && r.ok) loadPayments();
+      } catch (e) {
+        payMsg('❌ ' + (e.message || 'Erreur'), false);
+      } finally {
+        btn.disabled = false;
+      }
+    });
 
     async function resolveAlert(alertId) {
       const r = await apiCall('resolveAlert', null, { alertId });
@@ -1468,53 +1574,77 @@ function buildDashboard(stats, users, uid, alerts) {
 }
 
 // ── Handler principal ────────────────────────────────────────────────────────
-exports.handler = async (event) => {
-  const headers = { 'Content-Type': 'text/html; charset=utf-8',
-    'X-Frame-Options': 'DENY', 'X-Content-Type-Options': 'nosniff',
-    'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
-    'X-Robots-Tag': 'noindex, nofollow, noarchive' };
+// En-têtes stricts du tableau de bord. 'unsafe-inline' (script/style) reste nécessaire : la page est
+// générée avec des scripts et des gestionnaires onclick en ligne. Le reste est verrouillé : aucune
+// origine tierce hormis www.gstatic.com (SDK Firebase pour renouveler le jeton) et googleapis (auth).
+const ADMIN_CSP = "default-src 'none'; base-uri 'none'; object-src 'none'; form-action 'self'; frame-ancestors 'none'; " +
+  "script-src 'self' 'unsafe-inline' https://www.gstatic.com; style-src 'unsafe-inline'; img-src 'self' data: blob:; " +
+  "connect-src 'self' https://*.googleapis.com; frame-src 'self' https://pstat-pro-all.netlify.app https://*.firebaseapp.com";
+const HTML_HEADERS = {
+  'Content-Type': 'text/html; charset=utf-8',
+  'Content-Security-Policy': ADMIN_CSP,
+  'X-Frame-Options': 'DENY',
+  'X-Content-Type-Options': 'nosniff',
+  'Cache-Control': 'no-store, no-cache, must-revalidate, private',
+  'Pragma': 'no-cache',
+  'Referrer-Policy': 'no-referrer',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=()',
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+  'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
+  'X-Robots-Tag': 'noindex, nofollow, noarchive'
+};
+const page = (icon, color, title, text, extra = '') => `<!DOCTYPE html><html lang="fr"><head><meta charset="UTF-8"><meta name="robots" content="noindex"></head><body style="background:#0f172a;color:#f1f5f9;display:flex;align-items:center;justify-content:center;height:100vh;font-family:sans-serif;text-align:center;flex-direction:column;gap:12px">
+      <div style="font-size:2.5rem">${icon}</div>
+      <h2 style="color:${color}">${title}</h2>
+      <p style="color:#64748b;max-width:420px">${text}</p>${extra}
+      <a href="/" style="color:#10b981;font-size:0.85rem">← Retour à l'app</a>
+    </body></html>`;
 
-  // Jeton : corps de la requête POST (formulaire ou JSON) ou en-tête Authorization.
+exports.handler = async (event) => {
+  const headers = HTML_HEADERS;
+  const reply = (statusCode, body) => ({ statusCode, headers, body });
+  const hdr = event.headers || {};
+
   // Le paramètre d'adresse « ?t= » est refusé : une adresse se copie, s'historise et se journalise.
   if (event.queryStringParameters && (event.queryStringParameters.t || event.queryStringParameters.token)) {
-    return { statusCode: 400, headers, body: `<!DOCTYPE html><html><body style="background:#0f172a;color:#f1f5f9;display:flex;align-items:center;justify-content:center;height:100vh;font-family:sans-serif;text-align:center;flex-direction:column;gap:12px">
-      <div style="font-size:2.5rem">🔄</div>
-      <h2 style="color:#fbbf24">Ancienne méthode d'ouverture</h2>
-      <p style="color:#64748b;max-width:420px">Pour votre sécurité, le jeton ne passe plus dans l'adresse. Actualisez l'application Noria puis rouvrez Admin depuis le menu.</p>
-      <a href="/" style="color:#10b981;font-size:0.85rem">← Retour à l'app</a>
-    </body></html>` };
+    return reply(400, page('🔄', '#fbbf24', 'Ancienne méthode d\'ouverture',
+      'Pour votre sécurité, le jeton ne passe plus dans l\'adresse. Actualisez l\'application Noria puis rouvrez Admin depuis le menu.'));
   }
-  let token = (event.headers.authorization || event.headers.Authorization || '').replace(/^Bearer\s+/i, '');
+  // Limite par IP (durable ; l'IP n'est fiable que via la passerelle, voir _security.clientIp).
+  const ip = sec.clientIp(event);
+  if (!(await sec.rateLimitDurable('admpage:' + ip, { limit: 30, windowMs: 60000 }))) {
+    return reply(429, page('⏳', '#fbbf24', 'Trop de requêtes', 'Réessayez dans une minute.'));
+  }
+
+  // Jeton : en-tête Authorization, ou corps POST (formulaire champ « t », ou JSON {t}).
+  let token = String(hdr.authorization || hdr.Authorization || '').replace(/^Bearer\s+/i, '');
   if (!token && event.httpMethod === 'POST') {
     try {
       const raw = event.isBase64Encoded ? Buffer.from(event.body || '', 'base64').toString('utf8') : (event.body || '');
       if (raw.length < 8192) {
-        const ct = String((event.headers['content-type'] || event.headers['Content-Type'] || '')).toLowerCase();
+        const ct = String((hdr['content-type'] || hdr['Content-Type'] || '')).toLowerCase();
         token = ct.includes('json') ? String((JSON.parse(raw || '{}')).t || '') : (new URLSearchParams(raw).get('t') || '');
       }
     } catch (_) { token = ''; }
   }
 
   if (!token) {
-    return { statusCode: 401, headers, body: `<!DOCTYPE html><html><body style="background:#0f172a;color:#f1f5f9;display:flex;align-items:center;justify-content:center;height:100vh;font-family:sans-serif;text-align:center;flex-direction:column;gap:12px">
-      <div style="font-size:2.5rem">🔐</div>
-      <h2 style="color:#f43f5e">Accès non autorisé</h2>
-      <p style="color:#64748b">Connectez-vous via l'application Noria Education.</p>
-      <a href="/" style="color:#10b981;font-size:0.85rem">← Retour à l'app</a>
-    </body></html>` };
+    return reply(401, page('🔐', '#f43f5e', 'Accès non autorisé', 'Connectez-vous via l\'application Noria Education.'));
   }
 
   try {
     const uid = await verifyAdmin(token);
     const [stats, users, alerts] = await Promise.all([loadStats(), loadUsers(), loadAlerts()]);
-    const html = buildDashboard(stats, users, uid, alerts);
-    return { statusCode: 200, headers, body: html };
+    return reply(200, buildDashboard(stats, users, uid, alerts, token));
   } catch (e) {
-    return { statusCode: 403, headers, body: `<!DOCTYPE html><html><body style="background:#0f172a;color:#f1f5f9;display:flex;align-items:center;justify-content:center;height:100vh;font-family:sans-serif;text-align:center;flex-direction:column;gap:12px">
-      <div style="font-size:2.5rem">⛔</div>
-      <h2 style="color:#f43f5e">Accès refusé</h2>
-      <p style="color:#64748b">${String(e.message).replace(/[<>&"]/g, c => ({"<":"&lt;",">":"&gt;","&":"&amp;","\"":"&quot;"}[c]))}</p>
-      <a href="/" style="color:#10b981;font-size:0.85rem">← Retour à l'app</a>
-    </body></html>` };
+    // Message générique : aucun détail (uid, rôle, e.message) n'est renvoyé ; le détail va dans les journaux serveur.
+    if (e instanceof AuthError && e.status === 503) {
+      return reply(503, page('🛠️', '#fbbf24', 'Service indisponible', 'Réessayez plus tard.'));
+    }
+    if (!(e instanceof AuthError)) console.error('admin: erreur de chargement :', e && e.message);
+    return reply(e instanceof AuthError ? 403 : 500, e instanceof AuthError
+      ? page('⛔', '#f43f5e', 'Accès refusé', 'Accès refusé. Rouvrez Admin depuis Noria Education.')
+      : page('⚠️', '#fbbf24', 'Erreur', 'Une erreur est survenue. Réessayez.'));
   }
 };

@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#2563eb">
+<meta name="color-scheme" content="only light">
+<title>Paiement — Noria Statistique</title>
+<link rel="icon" type="image/png" href="/icon-192-v2.png">
+<style>
+  :root{--bg:#f0f7ff;--card:#fff;--border:#c7d7ea;--accent:#2563eb;--text:#0f172a;--muted:#64748b;--ok:#059669;--warn:#b45309;--err:#e11d48}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,'Segoe UI',sans-serif;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:18px;max-width:460px;width:100%;padding:28px 24px;box-shadow:0 10px 30px rgba(15,23,42,.08);text-align:center}
+  .logo{font-weight:800;font-size:1.05rem;margin-bottom:18px}.logo span{color:var(--accent)}
+  .icon{font-size:2.6rem;margin-bottom:10px;line-height:1}
+  h1{font-size:1.25rem;margin-bottom:8px}
+  p{color:var(--muted);font-size:.92rem;line-height:1.55}
+  .box{background:#f8fafc;border:1px solid var(--border);border-radius:12px;padding:12px 14px;margin:16px 0;text-align:left;font-size:.86rem;line-height:1.7}
+  .box b{color:var(--text)}
+  .ref{font-family:ui-monospace,monospace;font-size:.72rem;color:var(--muted);word-break:break-all}
+  .spinner{width:34px;height:34px;border:4px solid #dbeafe;border-top-color:var(--accent);border-radius:50%;animation:spin 1s linear infinite;margin:6px auto 14px}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .btn{display:inline-block;width:100%;padding:13px 16px;border-radius:10px;border:0;background:var(--accent);color:#fff;font-weight:700;font-size:.95rem;cursor:pointer;text-decoration:none;margin-top:10px}
+  .btn.secondary{background:#e2e8f0;color:var(--text)}
+  .ok h1{color:var(--ok)}.warn h1{color:var(--warn)}.err h1{color:var(--err)}
+  .hidden{display:none}
+</style>
+</head>
+<body>
+<main class="card" id="card" aria-live="polite">
+  <div class="logo">Noria <span>Statistique</span></div>
+  <div id="spinner" class="spinner"></div>
+  <div id="icon" class="icon hidden"></div>
+  <h1 id="title">Vérification du paiement…</h1>
+  <p id="text">Nous confirmons votre paiement auprès de l'opérateur. Cela prend généralement quelques secondes.</p>
+  <div id="details" class="box hidden"></div>
+  <a id="primary" class="btn hidden" href="/">Ouvrir Noria</a>
+  <button id="retry" class="btn secondary hidden" type="button">Vérifier à nouveau</button>
+  <p id="refline" class="ref hidden" style="margin-top:14px"></p>
+</main>
+<script>
+(function () {
+  'use strict';
+  var REF_RE = /^[A-Z0-9]{2,10}-\d{8}-[a-f0-9]{20}$/;
+  var params = new URLSearchParams(location.search);
+  var ref = params.get('ref') || '';
+  if (!REF_RE.test(ref)) { try { ref = localStorage.getItem('noria_pay_last') || ''; } catch (_) { ref = ''; } }
+  var cancelled = params.get('r') === 'cancel';
+  var $ = function (id) { return document.getElementById(id); };
+  var attempts = 0, timer = null, finished = false;
+  var FINAL = { paid: 1, failed: 1, expired: 1, cancelled: 1, create_failed: 1, rejected: 1, reversed: 1, review: 1 };
+
+  function safePath(p) { return typeof p === 'string' && p.charAt(0) === '/' && p.charAt(1) !== '/' && p.indexOf('\\') < 0 ? p : '/'; }
+  function show(id, on) { $(id).classList.toggle('hidden', !on); }
+  function fmt(n) { return Number(n || 0).toLocaleString('fr-FR'); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+
+  function render(state, title, text, p) {
+    $('card').className = 'card ' + (state || '');
+    show('spinner', state === 'wait');
+    show('icon', state !== 'wait');
+    $('icon').textContent = { ok: '✅', warn: '⏳', err: '❌', wait: '' }[state] || 'ℹ️';
+    $('title').textContent = title;
+    $('text').textContent = text;
+    if (p) {
+      var lines = ['<b>' + esc(p.label || 'Achat Noria') + '</b>', 'Montant : <b>' + fmt(p.amount) + ' ' + esc(p.currency || 'XAF') + '</b>'];
+      if (p.grant) {
+        var PL = { standard: '🥉 Standard', avance: '🆕 Avancé', professionnel: '🥈 Professionnel', premium: '🥇 Premium', institution: '🏛️ Institution' };
+        if (p.grant.plan) lines.push('Forfait activé : <b>' + esc(PL[p.grant.plan] || p.grant.plan) + '</b>' + (p.grant.planExpiry ? ' jusqu\'au ' + esc(new Date(p.grant.planExpiry).toLocaleDateString('fr-FR')) : ''));
+        if (p.grant.credits) lines.push('Chimis ajoutés : <b>+' + fmt(p.grant.credits) + '</b>');
+        if (p.grant.note === 'plan_kept') lines.push('Votre forfait supérieur déjà actif a été conservé.');
+      }
+      $('details').innerHTML = lines.join('<br>');
+      show('details', true);
+      $('primary').setAttribute('href', safePath(p.returnPath));
+    }
+    $('refline').textContent = ref ? 'Référence : ' + ref : '';
+    show('refline', !!ref);
+  }
+
+  function schedule() {
+    if (finished) return;
+    attempts++;
+    var delay = attempts < 10 ? 3000 : attempts < 25 ? 6000 : 0;
+    if (!delay) {
+      render('warn', 'Paiement en cours de traitement', 'La confirmation de l\'opérateur prend plus de temps que prévu. Vous pouvez fermer cette page : votre achat sera activé automatiquement dès la confirmation (vérification toutes les 10 minutes).');
+      show('primary', true); show('retry', true);
+      return;
+    }
+    timer = setTimeout(check, delay);
+  }
+
+  function check() {
+    clearTimeout(timer);
+    fetch('/.netlify/functions/easyTransact', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'status', ref: ref })
+    }).then(function (r) { return r.json().then(function (d) { return { http: r.status, d: d }; }); })
+      .then(function (res) {
+        if (!res.d || !res.d.ok) {
+          if (res.http === 404) { finished = true; render('err', 'Paiement introuvable', 'Aucun paiement ne correspond à cette référence.'); show('primary', true); return; }
+          if (res.http === 429) { schedule(); return; }
+          throw new Error((res.d && res.d.error) || 'Erreur');
+        }
+        var p = res.d.payment;
+        if (p.status === 'paid') {
+          finished = true;
+          try { localStorage.removeItem('noria_pay_last'); localStorage.setItem('noria_pay_done', ref); } catch (_) {}
+          render('ok', 'Paiement confirmé', 'Merci ! Votre achat est activé. Ouvrez Noria pour en profiter.', p);
+          show('primary', true); show('retry', false);
+          return;
+        }
+        if (p.status === 'review') { finished = true; render('warn', 'Paiement reçu, vérification en cours', p.message, p); show('primary', true); return; }
+        if (FINAL[p.status]) {
+          finished = true;
+          try { localStorage.removeItem('noria_pay_last'); } catch (_) {}
+          render('err', cancelled ? 'Paiement annulé' : 'Paiement non abouti', p.message + ' Vous pouvez réessayer depuis Noria.', p);
+          $('primary').textContent = 'Retour à Noria';
+          show('primary', true);
+          return;
+        }
+        render('wait', cancelled ? 'Vérification après annulation…' : 'Paiement en attente de confirmation…',
+          cancelled ? 'Vous avez quitté la page de paiement. Nous vérifions qu\'aucun paiement n\'a été effectué.' : 'Validez le paiement sur votre téléphone si ce n\'est pas déjà fait (code / notification Mobile Money).', p);
+        if (cancelled && attempts >= 3) {
+          finished = true;
+          render('err', 'Paiement annulé', 'Aucun paiement confirmé pour le moment. Si vous avez tout de même été débité, votre achat sera activé automatiquement dès la confirmation de l\'opérateur.', p);
+          $('primary').textContent = 'Retour à Noria'; show('primary', true); show('retry', true);
+          return;
+        }
+        schedule();
+      })
+      .catch(function () {
+        render('wait', 'Connexion instable…', 'Nouvelle tentative de vérification dans quelques secondes.');
+        schedule();
+      });
+  }
+
+  $('retry').addEventListener('click', function () { finished = false; attempts = 0; show('retry', false); render('wait', 'Vérification du paiement…', 'Un instant…'); check(); });
+
+  if (!REF_RE.test(ref)) {
+    render('err', 'Référence de paiement absente', 'Ouvrez Noria : vos paiements récents sont vérifiés automatiquement à la connexion.');
+    show('primary', true);
+    return;
+  }
+  render('wait', cancelled ? 'Vérification après annulation…' : 'Vérification du paiement…', 'Nous confirmons votre paiement auprès de l\'opérateur.');
+  check();
+})();
+</script>
+</body>
+</html>

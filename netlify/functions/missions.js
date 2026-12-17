@@ -1,0 +1,427 @@
+'use strict';
+// ═══════════════════════════════════════════════════════════════════════════
+// Noria — « Mes missions » (service humain à prix fixe).
+//
+// POST /.netlify/functions/missions  { action, ... }   (toujours connecté)
+//
+// ÉTUDIANT
+//   catalog                          packs + prix pour mon forfait + charte
+//   create        { pack }           crée une mission « en attente de paiement » (puis easyTransact create, product:"mission")
+//   mine                             mes missions + notifications
+//   signUpload    { id }             signature Cloudinary pour joindre mon fichier (Word, Excel, CSV, PDF ≤ 15 Mo)
+//   submitForm    { id, theme, objectifs, hypotheses, fichier?, variables[], charte:true }
+//   messages      { id }             fil de discussion
+//   postMessage   { id, text }
+//   relance       { id }             demande de relance (1 incluse, packs avec collecte)
+//   exportData    { id }             données collectées (Collecte / Mémoire)
+//   requestRevision { id, note }     1 révision incluse
+//   download      { id, index }      lien de téléchargement temporaire d'un livrable
+//   markRead                         marque mes notifications comme lues
+// ANALYSTE (admin ou compte actif dans la collection `analystes`)
+//   queue                            file d'attente (non assignées + les miennes)
+//   claim         { id }             prendre la mission
+//   setStatus     { id, status, qid? }   en_cours | collecte (qid requis) | livree (≥ 1 livrable)
+//   signDeliverable { id }  /  addDeliverable { id, name, publicId, resourceType, format, bytes }
+//   downloadInput { id }             fichier fourni par l'étudiant
+// ADMIN
+//   setAnalyst    { uid, active }  /  listAnalysts  /  close { id }
+//
+// Tous les paiements passent par Noria (EasyTransact) ; aucune adresse e-mail ni
+// numéro de l'analyste n'est jamais envoyé à l'étudiant (et inversement).
+// ═══════════════════════════════════════════════════════════════════════════
+const admin = require('firebase-admin');
+if (!admin.apps.length) admin.initializeApp({ credential: admin.credential.cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT)) });
+const db = admin.firestore();
+const sec = require('./_security');
+const pricing = require('./_pricing');
+const M = require('./_missions');
+const CLOUDINARY = require('cloudinary').v2;
+CLOUDINARY.config({ cloud_name: process.env.CLOUDINARY_CLOUD_NAME, api_key: process.env.CLOUDINARY_API_KEY, api_secret: process.env.CLOUDINARY_API_SECRET });
+
+const COLL = 'missions';
+const MAX_FILE = 15 * 1024 * 1024;
+const IN_EXT = ['docx', 'doc', 'xlsx', 'xls', 'csv', 'pdf'];
+const nowIso = () => new Date().toISOString();
+const clip = (v, n) => String(v == null ? '' : v).replace(/[<>]/g, '').trim().slice(0, n);
+function fail(status, message, code) { const e = new Error(message); e.status = status; if (code) e.code = code; return e; }
+
+// ── Notifications : dans l'application + copie e-mail (Resend, si configuré) ──
+async function sendMailCopy(uid, subject, text) {
+  const key = process.env.RESEND_API_KEY, from = process.env.MAIL_FROM;
+  if (!key || !from) return;
+  try {
+    const u = await admin.auth().getUser(uid);
+    if (!u.email) return;
+    const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 6000);
+    await fetch('https://api.resend.com/emails', {
+      method: 'POST', signal: ctl.signal,
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
+      body: JSON.stringify({ from, to: [u.email], subject, text: text + '\n\n— Noria Statistique (ne répondez pas à ce message : tout se passe dans l’application, carte « Mes missions »).' }),
+    });
+    clearTimeout(t);
+  } catch (e) { console.warn('[missions] e-mail non envoyé :', e.message); }
+}
+async function notify(uid, missionId, text) {
+  if (!uid) return;
+  try {
+    await db.collection('mission_notifications').add({ uid, missionId, text: clip(text, 300), read: false, createdAt: nowIso() });
+    await sendMailCopy(uid, 'Noria — votre mission', text);
+  } catch (e) { console.warn('[missions] notification :', e.message); }
+}
+
+async function isAnalyst(decoded) {
+  if (sec.isAdmin(decoded)) return true;
+  const s = await db.collection('analystes').doc(decoded.uid).get();
+  return s.exists && s.data().active === true;
+}
+
+async function loadMission(id) {
+  const sid = sec.safeId(id, 40);
+  if (!sid) throw fail(400, 'Mission invalide.');
+  const ref = db.collection(COLL).doc(sid);
+  const s = await ref.get();
+  if (!s.exists) throw fail(404, 'Mission introuvable.');
+  return { ref, id: sid, m: s.data() };
+}
+/** Rôle de l'appelant sur la mission : 'owner' | 'analyst' (assigné ou admin) | null. */
+async function roleOn(decoded, m) {
+  if (m.uid === decoded.uid) return 'owner';
+  if (sec.isAdmin(decoded)) return 'analyst';
+  if (m.analystUid === decoded.uid && (await isAnalyst(decoded))) return 'analyst';
+  return null;
+}
+
+/** Vue pour l'étudiant : jamais d'identité d'analyste. */
+function studentView(id, m, extra) {
+  const pack = M.PACKS[m.pack] || {};
+  return Object.assign({
+    id, pack: m.pack, packLabel: pack.label || m.pack, resume: pack.resume || '',
+    status: m.status, statusLabel: M.STATUTS[m.status] || m.status,
+    prix: m.prix, base: m.base, remisePct: m.remisePct,
+    createdAt: m.createdAt, paidAt: m.paidAt || null, deliveredAt: m.deliveredAt || null,
+    form: m.form ? {
+      theme: m.form.theme, objectifs: m.form.objectifs, hypotheses: m.form.hypotheses,
+      fichier: m.form.fichier ? { name: m.form.fichier.name } : null,
+      variables: m.form.variables, nVariables: (m.form.variables || []).length, supplementFCFA: m.form.supplementFCFA || 0,
+    } : null,
+    hasAnalyst: !!m.analystUid,
+    collect: m.collect ? { link: m.collect.link, qid: m.collect.qid } : null,
+    relancesUsed: m.relancesUsed || 0, relancesMax: pack.relances || 0,
+    revisionsUsed: m.revisionsUsed || 0, revisionsMax: pack.revisions || 0,
+    seance: !!pack.seance,
+    deliverables: (m.deliverables || []).map((d, i) => ({ index: i, name: d.name, at: d.at })),
+    canExport: !!(m.collect && m.collect.qid),
+  }, extra || {});
+}
+
+async function responseCount(qid) {
+  try {
+    const q = db.collection('responses').where('questionnaire_id', '==', qid);
+    const c = await q.count().get();
+    return c.data().count;
+  } catch (e) { return null; }
+}
+
+function signedUpload(folder, publicId) {
+  const timestamp = Math.floor(Date.now() / 1000);
+  const params = { folder, public_id: publicId, timestamp, type: 'authenticated' };
+  const signature = CLOUDINARY.utils.api_sign_request(params, process.env.CLOUDINARY_API_SECRET);
+  return { cloudName: process.env.CLOUDINARY_CLOUD_NAME, apiKey: process.env.CLOUDINARY_API_KEY, timestamp, folder, publicId, type: 'authenticated', signature };
+}
+function privateUrl(file) {
+  return CLOUDINARY.url(file.publicId, { resource_type: file.resourceType || 'raw', type: 'authenticated', sign_url: true, secure: true, attachment: true, expires_at: Math.floor(Date.now() / 1000) + 600, format: file.format || undefined });
+}
+// Le fichier envoyé doit se trouver dans le dossier attendu (empêche de pointer vers le fichier d'un autre).
+function fileInFolder(publicId, folder) { return typeof publicId === 'string' && publicId.startsWith(folder + '/') && /^[A-Za-z0-9_\-\/]+$/.test(publicId); }
+
+exports.handler = async (event) => {
+  let origin;
+  try { origin = sec.assertOrigin(event); }
+  catch (e) { return { statusCode: 403, headers: sec.securityHeaders(sec.originOf(event)), body: JSON.stringify({ ok: false, error: 'Origine non autorisée.' }) }; }
+  if (event.httpMethod === 'OPTIONS') return sec.preflight(event);
+  const headers = sec.securityHeaders(origin);
+  const reply = (statusCode, obj) => ({ statusCode, headers, body: JSON.stringify(obj) });
+  if (event.httpMethod !== 'POST') return reply(405, { ok: false, error: 'Méthode non autorisée.' });
+  if (!sec.rateLimit('mis:' + sec.clientIp(event), { limit: 120, windowMs: 60000 })) return reply(429, { ok: false, error: 'Trop de requêtes, patientez une minute.' });
+
+  try {
+    const decoded = await sec.verifyAuth(event);
+    const uid = decoded.uid;
+    const body = sec.body(event, 60000);
+    const action = String(body.action || '');
+    if (!(await sec.rateLimitDurable('mis:' + uid, { limit: 60, windowMs: 60000 }))) return reply(429, { ok: false, error: 'Trop de requêtes, patientez.' });
+
+    const userSnap = await db.collection('users').doc(uid).get();
+    const userData = userSnap.exists ? userSnap.data() : {};
+    if (userData.suspended) throw fail(403, 'Votre compte est suspendu. Contactez le support.');
+    const plan = pricing.effectivePlan(userData);
+
+    // ═════════════════ ÉTUDIANT ═════════════════
+    if (action === 'catalog') {
+      const packs = Object.keys(M.PACKS).map((k) => Object.assign({ key: k, label: M.PACKS[k].label, resume: M.PACKS[k].resume, maxVariables: M.PACKS[k].maxVariables, seance: M.PACKS[k].seance }, M.priceFor(k, plan)));
+      return reply(200, { ok: true, plan, packs, charte: M.CHARTE, supplement10: M.SUPPLEMENT_10_VARIABLES });
+    }
+
+    if (action === 'create') {
+      const pack = String(body.pack || '');
+      if (!M.PACKS[pack]) throw fail(400, 'Pack inconnu.');
+      if (!(await sec.rateLimitDurable('miscreate:' + uid, { limit: 8, windowMs: 10 * 60 * 1000 }))) throw fail(429, 'Trop de demandes, réessayez dans quelques minutes.');
+      const open = await db.collection(COLL).where('uid', '==', uid).where('status', '==', 'attente_paiement').limit(10).get();
+      const same = open.docs.find((d) => d.data().pack === pack);
+      if (same) return reply(200, { ok: true, id: same.id, reused: true, prix: same.data().prix });
+      if (open.size >= 3) throw fail(409, 'Vous avez déjà 3 missions en attente de paiement. Payez-en une ou attendez son expiration.');
+      const pr = M.priceFor(pack, plan);
+      const ref = db.collection(COLL).doc();
+      await ref.set({
+        uid, pack, plan, base: pr.base, remisePct: pr.remisePct, prix: pr.prix,
+        status: 'attente_paiement', createdAt: nowIso(), updatedAt: nowIso(),
+        revisionsUsed: 0, relancesUsed: 0, deliverables: [],
+      });
+      return reply(200, { ok: true, id: ref.id, prix: pr.prix });
+    }
+
+    if (action === 'mine') {
+      const snap = await db.collection(COLL).where('uid', '==', uid).limit(60).get();
+      const items = [];
+      const docs = snap.docs.sort((x, y) => String(y.data().createdAt).localeCompare(String(x.data().createdAt))).slice(0, 30);
+      for (const d of docs) {
+        const m = d.data();
+        const extra = {};
+        if (m.collect && m.collect.qid && m.status === 'collecte') extra.responses = await responseCount(m.collect.qid);
+        items.push(studentView(d.id, m, extra));
+      }
+      const ns = await db.collection('mission_notifications').where('uid', '==', uid).limit(60).get();
+      const notifs = ns.docs.map((d) => ({ id: d.id, ...d.data() })).sort((x, y) => String(y.createdAt).localeCompare(String(x.createdAt))).slice(0, 20);
+      return reply(200, { ok: true, items, notifs, unread: notifs.filter((n) => !n.read).length });
+    }
+
+    if (action === 'markRead') {
+      const ns = await db.collection('mission_notifications').where('uid', '==', uid).where('read', '==', false).limit(50).get();
+      const b = db.batch(); ns.docs.forEach((d) => b.update(d.ref, { read: true })); await b.commit();
+      return reply(200, { ok: true });
+    }
+
+    if (action === 'signUpload') {
+      const { id, m } = await loadMission(body.id);
+      if (m.uid !== uid) throw fail(403, 'Accès refusé.');
+      if (m.status !== 'payee') throw fail(409, 'Le fichier se joint après le paiement, avant l’envoi du formulaire.');
+      return reply(200, { ok: true, ...signedUpload('missionsIn/' + id, 'in_' + Date.now()) });
+    }
+
+    if (action === 'submitForm') {
+      const { ref, id, m } = await loadMission(body.id);
+      if (m.uid !== uid) throw fail(403, 'Accès refusé.');
+      if (m.status !== 'payee') throw fail(409, m.status === 'attente_paiement' ? 'Payez d’abord la mission.' : 'Le formulaire a déjà été envoyé.');
+      if (body.charte !== true) throw fail(400, 'Vous devez accepter la charte.');
+      const theme = clip(body.theme, 300), objectifs = clip(body.objectifs, 2000), hypotheses = clip(body.hypotheses, 2000);
+      if (theme.length < 5 || objectifs.length < 10) throw fail(400, 'Le thème et les objectifs sont obligatoires.');
+      const raw = Array.isArray(body.variables) ? body.variables : [];
+      if (raw.length < 1) throw fail(400, 'La liste des variables est vide : importez votre questionnaire ou saisissez-les.');
+      if (raw.length > M.MAX_VARIABLES_FORM) throw fail(400, 'Plus de ' + M.MAX_VARIABLES_FORM + ' variables : contactez l’administration pour un devis.');
+      const seen = new Set(), variables = [];
+      for (const v of raw) {
+        const name = clip(v && v.name, 200); if (!name) continue;
+        const k = name.toLowerCase(); if (seen.has(k)) continue; seen.add(k);
+        variables.push({ name, section: clip(v && v.section, 80) });
+      }
+      if (!variables.length) throw fail(400, 'Aucune variable valide.');
+      let fichier = null;
+      if (body.fichier && body.fichier.publicId) {
+        const f = body.fichier;
+        if (!fileInFolder(f.publicId, 'missionsIn/' + id)) throw fail(400, 'Fichier invalide.');
+        const name = clip(f.name, 160), ext = name.split('.').pop().toLowerCase();
+        if (!IN_EXT.includes(ext)) throw fail(400, 'Format de fichier non autorisé.');
+        if (Number(f.bytes) > MAX_FILE) throw fail(400, 'Fichier limité à 15 Mo.');
+        fichier = { name, publicId: f.publicId, resourceType: 'raw', format: ext, bytes: Number(f.bytes) || 0 };
+      }
+      const supplementFCFA = M.supplementFor(m.pack, variables.length);
+      await ref.update({
+        status: 'formulaire_recu', updatedAt: nowIso(), submittedAt: nowIso(),
+        form: { theme, objectifs, hypotheses, fichier, variables, supplementFCFA, charte: { accepted: true, version: M.CHARTE_VERSION, at: nowIso() } },
+      });
+      await db.collection(COLL).doc(id).collection('messages').add({ from: 'system', text: 'Demande envoyée. Une personne de l’équipe va la prendre en charge.', at: nowIso() });
+      return reply(200, { ok: true, status: 'formulaire_recu', supplementFCFA });
+    }
+
+    if (action === 'messages' || action === 'postMessage') {
+      const { ref, id, m } = await loadMission(body.id);
+      const role = await roleOn(decoded, m);
+      if (!role) throw fail(403, 'Accès refusé.');
+      if (action === 'messages') {
+        const s = await ref.collection('messages').limit(400).get();
+        const items = s.docs.sort((x, y) => String(x.data().at).localeCompare(String(y.data().at))).map((d) => { const x = d.data(); return { id: d.id, from: x.from, text: x.text, at: x.at }; });
+        return reply(200, { ok: true, items, me: role });
+      }
+      if (['attente_paiement', 'payee', 'cloturee'].includes(m.status)) throw fail(409, 'Le fil de discussion n’est pas ouvert pour cette mission.');
+      const text = clip(body.text, 2000);
+      if (!text) throw fail(400, 'Message vide.');
+      if (M.looksLikeContactOrMoney(text)) throw fail(400, 'Rappel de la charte : pas de numéro, d’e-mail, de messagerie externe ni d’argent dans le fil. Tout passe par Noria.', 'charte');
+      if (!(await sec.rateLimitDurable('msg:' + uid, { limit: 20, windowMs: 60000 }))) throw fail(429, 'Trop de messages, patientez.');
+      await ref.collection('messages').add({ from: role === 'owner' ? 'student' : 'analyst', uid, text, at: nowIso() });
+      await ref.update({ lastMessageAt: nowIso(), lastMessageFrom: role });
+      if (role === 'owner') { if (m.analystUid) await notify(m.analystUid, id, 'Nouveau message d’un étudiant sur une mission.'); }
+      else await notify(m.uid, id, 'Nouveau message de l’équipe sur votre mission « ' + clip(m.form && m.form.theme, 60) + ' ».');
+      return reply(200, { ok: true });
+    }
+
+    if (action === 'relance') {
+      const { ref, id, m } = await loadMission(body.id);
+      if (m.uid !== uid) throw fail(403, 'Accès refusé.');
+      const pack = M.PACKS[m.pack];
+      if (!pack.collecte || m.status !== 'collecte') throw fail(409, 'La relance n’est possible que pendant la collecte.');
+      if ((m.relancesUsed || 0) >= pack.relances) throw fail(409, 'Relance déjà utilisée.');
+      await ref.update({ relancesUsed: admin.firestore.FieldValue.increment(1), relanceRequestedAt: nowIso(), updatedAt: nowIso() });
+      await ref.collection('messages').add({ from: 'system', text: 'Relance demandée par l’étudiant. L’équipe la publie sous 24 h.', at: nowIso() });
+      if (m.analystUid) await notify(m.analystUid, id, 'Relance demandée sur une mission en collecte.');
+      return reply(200, { ok: true });
+    }
+
+    if (action === 'exportData') {
+      const { m } = await loadMission(body.id);
+      if (m.uid !== uid) throw fail(403, 'Accès refusé.');
+      if (!m.collect || !m.collect.qid) throw fail(409, 'Aucune collecte liée à cette mission.');
+      const s = await db.collection('responses').where('questionnaire_id', '==', m.collect.qid).limit(5000).get();
+      const rows = s.docs.map((d) => {
+        const x = d.data(); let data = x.data;
+        if (typeof data === 'string') { try { data = JSON.parse(data); } catch (_e) { data = { reponse: data }; } }
+        return Object.assign({ date: x.created_at || '' }, data && typeof data === 'object' ? data : {});
+      });
+      return reply(200, { ok: true, rows, count: rows.length });
+    }
+
+    if (action === 'requestRevision') {
+      const { ref, id, m } = await loadMission(body.id);
+      if (m.uid !== uid) throw fail(403, 'Accès refusé.');
+      const pack = M.PACKS[m.pack];
+      if (m.status !== 'livree') throw fail(409, 'La révision se demande une fois la mission livrée.');
+      if ((m.revisionsUsed || 0) >= pack.revisions) throw fail(409, 'Révision incluse déjà utilisée.');
+      const note = clip(body.note, 1500);
+      if (note.length < 10) throw fail(400, 'Expliquez ce qu’il faut corriger (10 caractères minimum).');
+      if (M.looksLikeContactOrMoney(note)) throw fail(400, 'Rappel de la charte : pas de numéro, d’e-mail ni d’argent dans le message.', 'charte');
+      await ref.update({ status: 'revision', revisionsUsed: admin.firestore.FieldValue.increment(1), updatedAt: nowIso() });
+      await ref.collection('messages').add({ from: 'student', uid, text: 'Demande de révision : ' + note, at: nowIso() });
+      if (m.analystUid) await notify(m.analystUid, id, 'Révision demandée sur une mission livrée.');
+      return reply(200, { ok: true, status: 'revision' });
+    }
+
+    if (action === 'download') {
+      const { m } = await loadMission(body.id);
+      const role = await roleOn(decoded, m);
+      if (!role) throw fail(403, 'Accès refusé.');
+      const d = (m.deliverables || [])[Number(body.index)];
+      if (!d) throw fail(404, 'Fichier introuvable.');
+      if (role === 'owner' && !['livree', 'revision', 'cloturee'].includes(m.status)) throw fail(409, 'Livrable pas encore disponible.');
+      return reply(200, { ok: true, url: privateUrl(d), name: d.name });
+    }
+
+    // ═════════════════ ANALYSTE / ADMIN ═════════════════
+    const analyst = ['queue', 'claim', 'setStatus', 'signDeliverable', 'addDeliverable', 'downloadInput'].includes(action);
+    if (analyst) {
+      if (!(await isAnalyst(decoded))) throw fail(403, 'Accès réservé à l’équipe Noria.');
+
+      if (action === 'queue') {
+        const statuses = ['formulaire_recu', 'assignee', 'en_cours', 'collecte', 'revision'];
+        const s = await db.collection(COLL).where('status', 'in', statuses).limit(150).get();
+        const admin_ = sec.isAdmin(decoded);
+        const items = s.docs.map((d) => ({ id: d.id, ...d.data() }))
+          .filter((m) => admin_ || !m.analystUid || m.analystUid === uid)
+          .sort((a, b) => String(a.submittedAt || a.createdAt).localeCompare(String(b.submittedAt || b.createdAt)))
+          .map((m) => ({
+            id: m.id, pack: m.pack, packLabel: (M.PACKS[m.pack] || {}).label, status: m.status, statusLabel: M.STATUTS[m.status],
+            mine: m.analystUid === uid, taken: !!m.analystUid, theme: m.form && m.form.theme, objectifs: m.form && m.form.objectifs,
+            hypotheses: m.form && m.form.hypotheses, variables: (m.form && m.form.variables) || [], hasFile: !!(m.form && m.form.fichier),
+            fileName: m.form && m.form.fichier && m.form.fichier.name, supplementFCFA: (m.form && m.form.supplementFCFA) || 0,
+            collect: m.collect || null, relanceRequestedAt: m.relanceRequestedAt || null,
+            deliverables: (m.deliverables || []).map((x, i) => ({ index: i, name: x.name })),
+            submittedAt: m.submittedAt || null, revisionsUsed: m.revisionsUsed || 0,
+          }));
+        return reply(200, { ok: true, items });
+      }
+
+      const { ref, id, m } = await loadMission(body.id);
+
+      if (action === 'claim') {
+        await db.runTransaction(async (t) => {
+          const s = await t.get(ref); const x = s.data();
+          if (x.analystUid && x.analystUid !== uid) throw fail(409, 'Mission déjà prise en charge.');
+          if (!['formulaire_recu', 'assignee'].includes(x.status)) throw fail(409, 'Cette mission n’est plus à prendre.');
+          t.update(ref, { analystUid: uid, status: 'assignee', assignedAt: nowIso(), updatedAt: nowIso() });
+        });
+        await notify(m.uid, id, 'Votre mission « ' + clip(m.form && m.form.theme, 60) + ' » est prise en charge.');
+        return reply(200, { ok: true });
+      }
+
+      const mine = m.analystUid === uid || sec.isAdmin(decoded);
+      if (!mine) throw fail(403, 'Cette mission n’est pas la vôtre.');
+
+      if (action === 'downloadInput') {
+        if (!m.form || !m.form.fichier) throw fail(404, 'Aucun fichier joint.');
+        return reply(200, { ok: true, url: privateUrl(m.form.fichier), name: m.form.fichier.name });
+      }
+
+      if (action === 'signDeliverable') {
+        return reply(200, { ok: true, ...signedUpload('missionsOut/' + id, 'out_' + Date.now()) });
+      }
+
+      if (action === 'addDeliverable') {
+        const publicId = String(body.publicId || '');
+        if (!fileInFolder(publicId, 'missionsOut/' + id)) throw fail(400, 'Fichier invalide.');
+        const name = clip(body.name, 160);
+        if (!name) throw fail(400, 'Nom du fichier requis.');
+        const d = { name, publicId, resourceType: String(body.resourceType || 'raw') === 'image' ? 'image' : 'raw', format: clip(body.format, 10).toLowerCase(), bytes: Number(body.bytes) || 0, at: nowIso() };
+        await ref.update({ deliverables: admin.firestore.FieldValue.arrayUnion(d), updatedAt: nowIso() });
+        return reply(200, { ok: true });
+      }
+
+      if (action === 'setStatus') {
+        const st = String(body.status || '');
+        const upd = { status: st, updatedAt: nowIso() };
+        if (!['en_cours', 'collecte', 'livree'].includes(st)) throw fail(400, 'Statut invalide.');
+        if (['attente_paiement', 'payee', 'formulaire_recu', 'cloturee'].includes(m.status)) throw fail(409, 'Prenez d’abord la mission en charge.');
+        if (st === 'collecte') {
+          if (!M.PACKS[m.pack].collecte) throw fail(409, 'Ce pack n’a pas de collecte.');
+          const qid = sec.safeId(body.qid, 100);
+          if (!qid) throw fail(400, 'Identifiant du questionnaire requis.');
+          const q = await db.collection('questionnaires').doc(qid).get();
+          if (!q.exists) throw fail(404, 'Questionnaire introuvable.');
+          upd.collect = { qid, link: (process.env.URL || '').replace(/\/$/, '') + '/repondre.html?q=' + qid };
+          if (!process.env.URL) upd.collect.link = '/repondre.html?q=' + qid;
+        }
+        if (st === 'livree') {
+          if (!(m.deliverables || []).length) throw fail(409, 'Ajoutez au moins un fichier livrable avant de livrer.');
+          upd.deliveredAt = nowIso();
+        }
+        await ref.update(upd);
+        const label = M.STATUTS[st];
+        await notify(m.uid, id, 'Mission « ' + clip(m.form && m.form.theme, 60) + ' » : ' + label + '.');
+        return reply(200, { ok: true, status: st });
+      }
+    }
+
+    // ═════════════════ ADMIN ═════════════════
+    if (['setAnalyst', 'listAnalysts', 'close'].includes(action)) {
+      if (!sec.isAdmin(decoded)) throw fail(403, 'Accès administrateur requis.');
+      if (action === 'setAnalyst') {
+        const a = sec.safeId(body.uid, 128); if (!a) throw fail(400, 'Identifiant invalide.');
+        await db.collection('analystes').doc(a).set({ active: body.active !== false, updatedAt: nowIso(), updatedBy: uid }, { merge: true });
+        return reply(200, { ok: true });
+      }
+      if (action === 'listAnalysts') {
+        const s = await db.collection('analystes').limit(100).get();
+        return reply(200, { ok: true, items: s.docs.map((d) => ({ uid: d.id, ...d.data() })) });
+      }
+      if (action === 'close') {
+        const { ref, id, m } = await loadMission(body.id);
+        await ref.update({ status: 'cloturee', closedAt: nowIso(), updatedAt: nowIso(), purgeFilesAfter: new Date(Date.now() + 7 * 86400000).toISOString() });
+        await notify(m.uid, id, 'Votre mission est clôturée. Vos fichiers restent disponibles 7 jours.');
+        return reply(200, { ok: true });
+      }
+    }
+
+    throw fail(400, 'Action inconnue.');
+  } catch (e) {
+    const pe = sec.publicError(e, 'Erreur serveur. Réessayez dans un instant.');
+    if (pe.status >= 500) console.error('[missions]', e);
+    return reply(pe.status, { ok: false, error: pe.message, code: (e && e.code) || null });
+  }
+};

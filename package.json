@@ -1,12 +1,19 @@
 {
   "name": "statanalyse-pro",
   "version": "1.0.0",
+  "engines": {
+    "node": ">=18"
+  },
   "dependencies": {
     "firebase-admin": "^12.0.0",
     "cloudinary": "^2.5.1"
   },
   "scripts": {
+    "dev": "npx netlify-cli@latest dev",
     "bump": "node scripts/bump-version.js",
-    "bump:force": "node scripts/bump-version.js --force"
+    "bump:force": "node scripts/bump-version.js --force",
+    "firebase:login": "npx firebase-tools@latest login",
+    "rules:deploy": "npx firebase-tools@latest deploy --only firestore:rules --project noria-statistique",
+    "check:env": "node scripts/check-env.js"
   }
 }

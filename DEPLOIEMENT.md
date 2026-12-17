@@ -24,5 +24,48 @@ Le dossier `functions/` reste à la racine du dépôt (obligatoire pour Cloudfla
 - `TURNSTILE_SITE_KEY` et `TURNSTILE_SECRET` : active la vérification anti-robot à l'inscription par e-mail
   (clés à créer dans Cloudflare → Turnstile ; sans ces deux variables, la vérification est désactivée).
 
+## Paiement en ligne EasyTransact
+
+### Fonctionnement
+1. L'utilisateur clique sur « Payer maintenant » (forfait, renouvellement, Institution, pack de chimis,
+   lien d'upgrade, campagne de groupe). Le **serveur** calcule le prix (`netlify/functions/_pricing.js`).
+2. `easyTransact` crée une intention `paymentIntents/{NOR-…}` puis un lien EasyTransact (`checkout-link`)
+   et redirige vers la page de paiement hébergée.
+3. Retour sur `/paiement.html?ref=…` : la page interroge le serveur, qui **relit l'état auprès de l'API
+   EasyTransact** (`transactions/status`). L'achat n'est activé que si le statut est SUCCESS, pour notre
+   référence, avec un montant ≥ au prix attendu, en XAF.
+4. Filets de sécurité : webhook `easyTransactWebhook`, vérification à chaque connexion de l'utilisateur,
+   tâche planifiée `easyTransactReconcile` toutes les 10 minutes (Netlify > Functions > Scheduled).
+5. Toute incohérence passe en statut `review` + alerte : admin > onglet **💳 Paiements** (Revérifier /
+   Valider / Refuser). Les remboursements constatés après activation créent une alerte `payment_reversed`.
+
+### Mise en service
+1. **Régénérez la clé API** dans EasyTransact (la précédente a été affichée en clair) et supprimez l'ancienne.
+2. Netlify > Environment variables : `EASYTRANSACT_BASE_URL`, `EASYTRANSACT_API_KEY`,
+   `EASYTRANSACT_API_SECRET`, `EASYTRANSACT_WEBHOOK_SECRET` (options : voir `.env.example`).
+3. EasyTransact > Whitelist IP : si elle est activée, les fonctions Netlify n'ont pas d'IP fixe → la désactiver
+   ou demander à EasyTransact une autorisation adaptée.
+4. Webhook (Paramètres > Profil) — **un seul par compte** :
+   - compte dédié à Noria : `https://noria-statistique.pages.dev/.netlify/functions/easyTransactWebhook` ;
+   - compte partagé avec une autre application : mettez l'URL Noria ci-dessus et
+     `EASYTRANSACT_FORWARD_URL` = l'ancienne URL de l'autre application (ses webhooks lui sont retransmis) ;
+     ou laissez le webhook tel quel : Noria fonctionne aussi sans webhook (vérification au retour + toutes les 10 min).
+5. Les URL de succès/annulation sont envoyées à chaque paiement : inutile de modifier celles du profil.
+6. Test : un forfait au prix réel ou une promo à 100 XAF (onglet Promotions), puis vérifier l'onglet Paiements.
+   En cas d'échec « authentification », fixer `EASYTRANSACT_AUTH_MODE` ; en cas de lien absent ou de statut
+   jamais trouvé, consulter les journaux Netlify de `easyTransact` (les champs reçus y sont listés).
+7. Une fois la signature webhook confirmée (colonne Détail : « Webhook … (valid:sha256) »), mettre
+   `EASYTRANSACT_WEBHOOK_STRICT=1`.
+
 ## Après chaque déploiement
 Ouvrir https://noria-statistique.pages.dev/firestore.rules et /netlify/functions/proxy.js : ils doivent afficher une erreur 404.
+
+## « Mes missions » (service humain à prix fixe)
+
+- Fonction : `netlify/functions/missions.js` (règles et prix dans `_missions.js`). Paiement : produit `mission` d'EasyTransact (`_payments.js`).
+- Packs : Collecte 6 000 · Analyse seule 12 000 · Mémoire 22 000 FCFA ; remise du forfait 5/10/15/20 % (Standard/Avancé/Professionnel/Premium). Prix recalculé côté serveur.
+- **Règles Firestore** : redéployer (`npm run rules:deploy`) — collections `missions`, `mission_notifications`, `analystes` fermées au client.
+- **Analystes** : l'admin appelle `missions` avec `{action:"setAnalyst", uid:"<uid>", active:true}` (ou les comptes admin servent d'analystes). L'« Espace équipe » apparaît automatiquement dans la carte pour eux.
+- **Collecte** : l'analyste publie le questionnaire (comme d'habitude) puis saisit son identifiant (qid) dans « Collecte ».
+- **E-mail de copie (facultatif)** : variables Netlify `RESEND_API_KEY` et `MAIL_FROM`. Sans elles, seules les notifications dans l'application sont envoyées.
+- Fichiers : Cloudinary (type `authenticated`, dossiers `missionsIn/` et `missionsOut/`) ; liens de téléchargement temporaires (10 min).

@@ -130,9 +130,9 @@ details.recap summary{cursor:pointer;padding:12px 14px;font-weight:700;font-size
 </div>
 
 <script>
-const FS_PROJECT = 'statanalyse-pro';
+const FS_PROJECT = 'noria-statistique';
 const RECAPTCHA_SITE_KEY = '6Lf4HIstAAAAAJI9u9RvcbWm5sk_42rwEgpT6ADZ';
-const FS_API_KEY = 'AIzaSyA3pT5-TNZTiOUz3AeMRUBdblucyp0EWSI';
+const FS_API_KEY = 'AIzaSyCxyCziyjy-Mof-LBPyQHjH6ov7HWtZlD0';
 
 let QUESTIONNAIRE = null;
 let ATTEMPT = null;
@@ -179,9 +179,9 @@ async function getAppCheckToken() {
           apiKey: FS_API_KEY,
           authDomain: 'pstat-pro-all.netlify.app',
           projectId: FS_PROJECT,
-          storageBucket: 'statanalyse-pro.firebasestorage.app',
-          messagingSenderId: '548600157788',
-          appId: '1:548600157788:web:c4a4063ad1dc824e75b899'
+          storageBucket: 'noria-statistique.firebasestorage.app',
+          messagingSenderId: '387894862766',
+          appId: '1:387894862766:web:3cb29cafa6e745cbc0de3f'
         });
         const appCheck = initializeAppCheck(app, {
           provider: new ReCaptchaV3Provider(RECAPTCHA_SITE_KEY),

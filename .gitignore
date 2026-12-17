@@ -1,0 +1,19 @@
+# Local Netlify folder
+.netlify
+
+# Secrets : ne jamais publier
+.env
+.env.*
+!.env.example
+
+# Dépendances
+node_modules/
+
+# Documents sensibles (ne pas versionner)
+AUDIT_NORIA.md
+easyTransact.txt
+
+# Clés de compte de service Firebase / Google : ne jamais versionner
+*firebase-adminsdk*.json
+*service-account*.json
+serviceAccount*.json

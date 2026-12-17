@@ -12,13 +12,10 @@ if (!admin.apps.length) {
 }
 const db = admin.firestore();
 
-// Miroir exact de PLAN_CONFIG (confirmPayment.js) — ordre = ordre des paliers
-const PLAN_CONFIG = {
-  standard:      { label: 'Standard',      credits: 100,  prixFCFA: 10000 },
-  professionnel: { label: 'Professionnel', credits: 500,  prixFCFA: 25000 },
-  premium:       { label: 'Premium',       credits: 2000, prixFCFA: 35000 },
-};
-const ORDRE = ['gratuit', 'standard', 'professionnel', 'premium'];
+// Grille unique (_pricing.js) : le prix affiché ici est exactement celui facturé
+// par le paiement en ligne (easyTransact.js, produit « upgrade »).
+const pricing = require('./_pricing');
+const et = require('./_easytransact');
 
 exports.handler = async (event) => {
 const _origin = (event.headers && (event.headers.origin || event.headers.Origin)) || '';
@@ -45,6 +42,7 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
   try {
     const token = event.queryStringParameters?.token;
     if (!token) return { statusCode: 400, headers, body: JSON.stringify({ error: 'Token manquant' }) };
+    if (!/^[a-f0-9]{48}$/.test(token)) return { statusCode: 404, headers, body: JSON.stringify({ error: 'Lien invalide ou inconnu.' }) };
 
     const linkRef = db.collection('upgradeLinks').doc(token);
     const linkSnap = await linkRef.get();
@@ -58,18 +56,8 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
     const userSnap = await db.collection('users').doc(link.uid).get();
     if (!userSnap.exists) return { statusCode: 404, headers, body: JSON.stringify({ error: 'Compte utilisateur introuvable.' }) };
     const userData = userSnap.data();
-    const currentPlan = userData.plan || 'gratuit';
-    const currentIdx = ORDRE.indexOf(currentPlan);
-    const currentPrix = PLAN_CONFIG[currentPlan]?.prixFCFA || 0;
-
-    const options = ORDRE
-      .filter((p, idx) => p !== 'gratuit' && idx > currentIdx)
-      .map(p => ({
-        plan: p,
-        label: PLAN_CONFIG[p].label,
-        credits: PLAN_CONFIG[p].credits,
-        prixDiff: PLAN_CONFIG[p].prixFCFA - currentPrix,
-      }));
+    // Palier effectif : un forfait expiré compte comme « gratuit » (prix différentiel plein).
+    const { current: currentPlan, options } = pricing.upgradeOptions(userData);
 
     return {
       statusCode: 200,
@@ -79,10 +67,11 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
         email: userData.email || '',
         currentPlan,
         options,
+        onlinePayment: et.isConfigured(),
       }),
     };
   } catch (e) {
     console.error('upgradeInfo error:', e);
-    return { statusCode: 500, headers, body: JSON.stringify({ error: e.message }) };
+    return { statusCode: 500, headers, body: JSON.stringify({ error: 'Erreur serveur. Réessayez plus tard.' }) };
   }
 };

@@ -137,9 +137,37 @@ async function rateLimitDurable(key,{limit=30,windowMs=60000}={}){
     });
   }catch(e){console.error('rateLimitDurable:',e.message);return true;}
 }
+/**
+ * IP du client. Avec GATEWAY_SECRET défini (même valeur côté Cloudflare et Netlify),
+ * X-Forwarded-For n'est cru que si la passerelle a prouvé qu'elle l'a posé
+ * (en-tête x-noria-gw) ; un appel direct à *.netlify.app utilise alors l'IP vue par Netlify.
+ * Sans GATEWAY_SECRET : ancien comportement (première valeur de X-Forwarded-For).
+ */
 function clientIp(event){
-  const xf=event.headers?.['x-forwarded-for']||event.headers?.['X-Forwarded-For']||'';
-  return String(xf).split(',')[0].trim() || event.headers?.['client-ip'] || 'unknown';
+  const h=event.headers||{};
+  const get=n=>String(h[n]||h[n.replace(/(^|-)([a-z])/g,(m,a,b)=>a+b.toUpperCase())]||'');
+  const secret=process.env.GATEWAY_SECRET||'';
+  const direct=get('x-nf-client-connection-ip').trim();
+  if(secret){
+    const given=get('x-noria-gw');
+    let ok=false;
+    try{
+      const a=Buffer.from(given),b=Buffer.from(secret);
+      ok=a.length===b.length && require('crypto').timingSafeEqual(a,b);
+    }catch(e){ok=false}
+    if(!ok) return direct||get('client-ip').trim()||'unknown';
+  }
+  return get('x-forwarded-for').split(',')[0].trim()||direct||get('client-ip').trim()||'unknown';
+}
+/** Identifiant sûr pour un chemin Firestore (pas de « / », longueur bornée). */
+function safeId(v,max=128){
+  const s=typeof v==='string'?v.trim():'';
+  return s && s.length<=max && /^[A-Za-z0-9_-]+$/.test(s) ? s : '';
+}
+/** Réponse d'erreur générique : le détail va dans les journaux, jamais au client. */
+function publicError(e,fallback='Erreur serveur'){
+  const status=Number.isInteger(e&&e.status)&&e.status>=400&&e.status<600?e.status:500;
+  return {status,message:status<500&&e&&e.message?String(e.message):fallback};
 }
 
 function preflight(event){return {statusCode:204,headers:securityHeaders(originOf(event)),body:''}}
@@ -166,7 +194,11 @@ function adminUids(){
     get size(){return fromEnv.size+(legacyOff?0:LEGACY_ADMIN_HASHES.size)}
   };
 }
+/** Source de vérité unique de l'admin : claim `admin` du jeton OU UID listé (ADMIN_UIDS / anciens comptes). */
+function isAdmin(decoded){
+  return !!decoded && (decoded.admin===true || adminUids().has(decoded.uid));
+}
 module.exports={
-  allowedOrigins,originOf,assertOrigin,securityHeaders,body,
-  verifyAppCheck,verifyAuth,preflight,rateLimit,rateLimitDurable,clientIp,adminUids
+  isAdmin,allowedOrigins,originOf,assertOrigin,securityHeaders,body,
+  verifyAppCheck,verifyAuth,preflight,rateLimit,rateLimitDurable,clientIp,safeId,publicError,adminUids
 };

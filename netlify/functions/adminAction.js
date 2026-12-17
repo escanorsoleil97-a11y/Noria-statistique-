@@ -1,46 +1,40 @@
 // ══════════════════════════════════════════════════════════════════════════════
 // StatAnalyse Pro — adminAction.js
 // Actions d'administration sécurisées (côté serveur uniquement)
-// UID admin autorisé hardcodé + vérification role Firestore (double verrou)
+// Accès : sec.isAdmin(jeton) — claim `admin` OU UID listé (ADMIN_UIDS / anciens comptes).
 // ══════════════════════════════════════════════════════════════════════════════
 
 const admin = require('firebase-admin');
 const crypto = require('crypto');
 const _sec = require('./_security');
+const sec = _sec;
 if (!admin.apps.length) {
   const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
   admin.initializeApp({ credential: admin.credential.cert(serviceAccount) });
 }
 const db = admin.firestore();
 
-// ── Grille de prix (miroir exact de PLAN_CONFIG dans confirmPayment.js) ──────
-const UPGRADE_PLAN_CONFIG = {
-  standard:      { credits: 100,  prixFCFA: 10000 },
-  avance:        { credits: 250,  prixFCFA: 18000 },
-  professionnel: { credits: 500,  prixFCFA: 25000 },
-  premium:       { credits: 2000, prixFCFA: 35000 },
-};
+// ── Grille de prix : source unique _pricing.js (mêmes prix que la page Abonnement) ──
+const _pricing = require('./_pricing');
+const _payments = require('./_payments');
+const UPGRADE_PLAN_CONFIG = _pricing.PLAN_CONFIG;
+const PAY_REF_RE = /^[A-Z0-9]{2,10}-\d{8}-[a-f0-9]{20}$/;
 
-// ── UID admin autorisé (double sécurité avec role Firestore) ─────────────────
-// UIDs admins autorisés
+// UIDs admins « de confiance » (protégés contre suspension / suppression). L'accès lui-même
+// est décidé par sec.isAdmin(decoded) (claim `admin` ou UID listé).
 const ADMIN_UIDS = require('./_security').adminUids();
 
 // ── Plans valides ────────────────────────────────────────────────────────────
 const VALID_PLANS = ['gratuit', 'standard', 'avance', 'professionnel', 'premium', 'institution', 'ecole', 'hopital_district', 'centre_sante', 'pharmacie'];
 
-// ── Crédits par défaut par plan ──────────────────────────────────────────────
-const PLAN_CREDITS = {
-  gratuit:       10,
-  standard:      200,
-  avance:        250,
-  professionnel: 500,
-  premium:       2000,
-  institution:   2000,
-  centre_sante:  500,
-  ecole:          500,
-  hopital_district: 2000,
-  pharmacie:      500,
-};
+// ── Stock de chimis par défaut : dérivé de _pricing (forfaits payants) ───────
+// (gratuit : 10 chimis, jamais appliqués par setPlan ; institution : nbComptes × 2 000.)
+const PLAN_CREDITS = Object.assign({ gratuit: 10 },
+  Object.fromEntries(Object.entries(_pricing.PLAN_CONFIG).map(([k, v]) => [k, v.credits])),
+  _pricing.ESTABLISHMENT_STOCK,
+  { institution: _pricing.INSTITUTION.creditsParCompte });
+const httpError = _payments.httpError;
+const auditAdd = (rec) => db.collection('adminAudit').add(Object.assign({ at: new Date().toISOString() }, rec)).catch((e) => console.error('adminAudit:', e && e.message));
 
 
 // ══ Suppression DÉFINITIVE : helpers (idempotents, relançables en cas d'échec) ══
@@ -58,6 +52,7 @@ function ambProgramFrom(d) {
     rateFirstMonth: ambNum(d.rateFirstMonth, 0, 0.5, AMB_PROGRAM_DEFAULTS.rateFirstMonth),
     firstMonthDays: Math.round(ambNum(d.firstMonthDays, 0, 365, AMB_PROGRAM_DEFAULTS.firstMonthDays)),
     rateBase: ambNum(d.rateBase, 0, 0.5, AMB_PROGRAM_DEFAULTS.rateBase),
+    rateGroup: ambNum(d.rateGroup, 0, 0.5, ambNum(d.rateBase, 0, 0.5, AMB_PROGRAM_DEFAULTS.rateBase)),
     activationChimis: act,
   };
 }
@@ -160,48 +155,57 @@ async function purgeUserData(uid) {
   return out;
 }
 
-exports.handler = async (event) => {
-const _origin = (event.headers && (event.headers.origin || event.headers.Origin)) || '';
-  const _allowed = [process.env.SITE_ORIGIN, process.env.URL, process.env.DEPLOY_URL, process.env.DEPLOY_PRIME_URL,
-    'https://stat-analyse-pro.netlify.app','https://pstat-pro-all.netlify.app','https://statanalyse-pro.netlify.app','https://noria-education.pages.dev','https://noria-statistique.pages.dev','https://noria-statistique.netlify.app']
-    .filter(Boolean).join(',').split(',').map(s => s.trim().replace(/\/$/, '')).filter(Boolean);
-  const _originNorm = _origin.replace(/\/$/, '');
-  const _allow = (_originNorm && _allowed.includes(_originNorm)) ? _originNorm : (_allowed[0] || 'https://pstat-pro-all.netlify.app');
-  // Même origine (pas de header Origin) ou origine autorisée
-  if (_originNorm && !_allowed.includes(_originNorm)) {
-    return { statusCode: 403, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': _allow }, body: JSON.stringify({ error: 'Origine non autorisée. Ajoutez votre domaine dans SITE_ORIGIN (Netlify env).' }) };
+// Code ambassadeur UNIQUE : tirages successifs jusqu'à ne plus trouver de doublon (codes 2 puis 3 chiffres).
+async function uniqueAmbassadorCode(base) {
+  for (let i = 0; i < 12; i++) {
+    const cand = 'AMB-' + base + (i < 6 ? Math.floor(10 + Math.random() * 90) : Math.floor(100 + Math.random() * 9900));
+    const dup = await db.collection('ambassadors').where('code', '==', cand).limit(1).get();
+    if (dup.empty) return cand;
   }
+  return '';
+}
 
+// ── Activation admin d'un forfait : MÊME logique que le paiement en ligne (_payments.activationUpdates) ──
+// Garanties : planExpiry toujours renseigné ; jamais de baisse du solde de chimis ; pas de rétrogradation
+// silencieuse (allowDowngrade explicite) ; institution = nbComptes × 2 000 (5 à 5 000 comptes).
+async function adminActivate(targetUid, plan, o, extraUpdate) {
+  const userRef = db.collection('users').doc(targetUid);
+  return db.runTransaction(async (t) => {
+    const us = await t.get(userRef);
+    if (!us.exists) throw httpError(404, 'user_unknown', 'Utilisateur introuvable');
+    const u = us.data() || {};
+    const now = Date.now();
+    const before = { plan: _pricing.effectivePlan(u, now), credits: Number(u.credits) || 0, planExpiry: u.planExpiry || null };
+    const r = _payments.activationUpdates(u, plan, Object.assign({ now }, o));
+    if (r.kept && !o.keepAllowed) {
+      throw httpError(409, 'would_downgrade', 'Ce compte a un forfait « ' + before.plan + ' » encore actif (supérieur ou établissement) : l\'opération le rétrograderait. Relancez avec allowDowngrade=true pour confirmer explicitement.');
+    }
+    const upd = Object.assign({}, r.out, { updatedAt: new Date(now).toISOString(), updatedBy: o.updatedBy || 'admin' }, extraUpdate || {});
+    t.update(userRef, upd);
+    return { before, out: r.out, grant: r.grant, user: u, downgrade: r.downgrade };
+  });
+}
 
-  const headers = {
-    'Access-Control-Allow-Origin': _allow,
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-    'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    'Content-Type': 'application/json',
-  };
-
+exports.handler = async (event) => {
+  let headers;
+  try {
+    headers = sec.securityHeaders(sec.assertOrigin(event));
+  } catch (_e) {
+    return { statusCode: 403, headers: sec.securityHeaders(''), body: JSON.stringify({ error: 'Origine non autorisée. Ajoutez votre domaine dans SITE_ORIGIN (Netlify env).' }) };
+  }
   if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers, body: '' };
   if (event.httpMethod !== 'POST')    return { statusCode: 405, headers, body: JSON.stringify({ error: 'Méthode non autorisée' }) };
 
   try {
-    // ── 1. Vérifier token Firebase ───────────────────────────────────────────
-    const authHeader = event.headers.authorization || event.headers.Authorization || '';
-    if (!authHeader.startsWith('Bearer ')) {
-      return { statusCode: 401, headers, body: JSON.stringify({ error: 'Token manquant' }) };
-    }
+    // ── 1. Vérifier le jeton Firebase (sessions révoquées refusées) ──────────
     let decoded;
-    try { decoded = await admin.auth().verifyIdToken(authHeader.split('Bearer ')[1], true); }
-    catch (_e) { return { statusCode: 401, headers, body: JSON.stringify({ error: 'Session invalide ou révoquée' }) }; }
+    try { decoded = await sec.verifyAuth(event); }
+    catch (e) { return { statusCode: e.status || 401, headers, body: JSON.stringify({ error: 'Session invalide ou révoquée' }) }; }
     const callerUid = decoded.uid;
 
-    // ── 2. Vérifier que c'est l'admin (double verrou : UID + role Firestore) ─
-    if (!ADMIN_UIDS.has(callerUid)) {
+    // ── 2. Vérifier que c'est un admin (source unique : sec.isAdmin) ─────────
+    if (!sec.isAdmin(decoded)) {
       return { statusCode: 403, headers, body: JSON.stringify({ error: 'Accès refusé' }) };
-    }
-    const callerSnap = await db.collection('users').doc(callerUid).get();
-    const callerRole = callerSnap.data()?.role || '';
-    if (!callerSnap.exists || (callerRole !== 'admin' && callerRole !== 'adnim')) {
-      return { statusCode: 403, headers, body: JSON.stringify({ error: 'Rôle admin requis' }) };
     }
 
     // Anti-abus : plafond d'actions admin par minute (échec ouvert si Firestore indisponible)
@@ -277,7 +281,8 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
         return { statusCode: 200, headers, body: JSON.stringify({ ok: true, msg: 'Informations utilisateur mises à jour', updates }) };
       }
 
-      // Changer le plan d'un utilisateur
+      // Changer le plan d'un utilisateur (logique d'activation unique, voir adminActivate).
+      // payload : { plan, nbComptes? (institution), allowDowngrade? (true pour rétrograder explicitement), reason? }
       case 'setPlan': {
         if (!targetUid || !payload?.plan) {
           return { statusCode: 400, headers, body: JSON.stringify({ error: 'targetUid et plan requis' }) };
@@ -285,22 +290,24 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
         if (!VALID_PLANS.includes(payload.plan)) {
           return { statusCode: 400, headers, body: JSON.stringify({ error: 'Plan invalide' }) };
         }
-        const expiry = new Date();
-        expiry.setFullYear(expiry.getFullYear() + 1);
-        const updates = {
-          plan:       payload.plan,
-          planExpiry: payload.plan === 'gratuit' ? null : expiry.toISOString(),
-          updatedAt:  new Date().toISOString(),
-          updatedBy:  'admin',
-        };
-        // Lorsqu'un admin transforme un compte en établissement, appliquer
-        // aussi le stock initial du profil afin que le changement de plan soit
-        // cohérent immédiatement (et non uniquement visuel).
-        if (Object.prototype.hasOwnProperty.call(PLAN_CREDITS, payload.plan)) {
-          updates.credits = PLAN_CREDITS[payload.plan];
+        const allowDowngrade = payload.allowDowngrade === true;
+        let nbComptes;
+        if (payload.plan === 'institution') {
+          nbComptes = parseInt(payload.nbComptes, 10);
+          if (!Number.isInteger(nbComptes)) {
+            const cur = (await db.collection('users').doc(targetUid).get()).data() || {};
+            nbComptes = parseInt(cur.institutionNbComptes, 10);
+          }
+          if (!_pricing.institutionPricePerAccount(nbComptes)) {
+            return { statusCode: 400, headers, body: JSON.stringify({ error: 'Institution : nbComptes requis (' + _pricing.INSTITUTION.minComptes + ' à ' + _pricing.INSTITUTION.maxComptes + ').' }) };
+          }
         }
-        await db.collection('users').doc(targetUid).update(updates);
-        return { statusCode: 200, headers, body: JSON.stringify({ ok: true, msg: `Plan mis à jour : ${payload.plan}` }) };
+        const r = await adminActivate(targetUid, payload.plan, {
+          nbComptes, creditsMode: 'max', keepExpiryOnUpgrade: true, strictEstablishment: false,
+          allowDowngrade, keepAllowed: false, updatedBy: 'admin',
+        });
+        await auditAdd({ action: 'setPlan', by: callerUid, target: targetUid, plan: payload.plan, nbComptes: nbComptes || null, allowDowngrade, reason: String(payload.reason || '').slice(0, 200), before: r.before, planExpiry: r.out.planExpiry || null });
+        return { statusCode: 200, headers, body: JSON.stringify({ ok: true, msg: `Plan mis à jour : ${payload.plan}`, planExpiry: r.out.planExpiry || null, grant: r.grant }) };
       }
 
       // Activer / bloquer les modes complémentaires d'un compte
@@ -373,7 +380,7 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
         const tSnap = await tRef.get();
         const tData = tSnap.exists ? tSnap.data() : {};
         const tRole = String((tData && tData.role) || '').trim().toLowerCase();
-        if (['admin', 'adnim', 'superadmin', 'super_admin'].includes(tRole)) {
+        if (['admin', 'superadmin', 'super_admin'].includes(tRole)) {
           return { statusCode: 400, headers, body: JSON.stringify({ error: 'Impossible de supprimer un compte à rôle administrateur' }) };
         }
         // 1) Couper les sessions immédiatement (le jeton ne sera plus accepté : checkRevoked)
@@ -481,76 +488,54 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
           if (data.createdAt && new Date(data.createdAt) >= monthStart) stats.newThisMonth++;
         });
         // Revenus estimés (prix en FCFA)
-        const PRIX = { standard: 10000, professionnel: 25000, premium: 35000 };
-        stats.revenusEstimes = Object.entries(PRIX).reduce((sum, [plan, prix]) => {
-          return sum + (stats.byPlan[plan] || 0) * prix;
+        // Revenus ESTIMÉS au prix catalogue (grille unique _pricing.js) ; les montants
+        // réellement encaissés en ligne sont dans paymentIntents (action listPayments).
+        stats.revenusEstimes = Object.entries(_pricing.PLAN_CONFIG).reduce((sum, [plan, cfg]) => {
+          return sum + (stats.byPlan[plan] || 0) * cfg.prixFCFA;
         }, 0);
-
-        // ── PAIEMENTS (à activer quand l'API sera disponible) ────────────────
-        // Décommenter quand NOTCHPAY_PUBLIC_KEY ou MONETBIL_SERVICE_KEY
-        // sera configuré sur Netlify :
-        //
-        // const txSnap = await db.collection('transactions').orderBy('processedAt','desc').limit(50).get();
-        // stats.transactions = txSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-        //
-        // Pour l'instant on retourne un tableau vide avec un message clair :
         stats.transactions = [];
-        stats.paymentNote = 'Paiements disponibles après configuration API (NotchPay ou Monetbil)';
+        stats.paymentNote = 'Paiements en ligne : onglet « Paiements » (EasyTransact).';
 
         return { statusCode: 200, headers, body: JSON.stringify({ ok: true, stats }) };
       }
 
       // ── Créer un membre Institution ──────────────────────────────────────
       // Reçoit : targetUid, payload.nbIndividus, payload.institutionName
-      // Calcule : prix, crédits → met à jour le compte + journalise
+      // Barème unique : _pricing.INSTITUTION (5 à 5 000 comptes, 2 000 chimis/compte, dégressif).
+      // Activation = achat : les chimis s'AJOUTENT au solde, l'expiration suit les règles de planUpdates.
       case 'createInstitutionMember': {
         if (!targetUid || !payload?.nbIndividus) {
           return { statusCode: 400, headers, body: JSON.stringify({ error: 'targetUid et nbIndividus requis' }) };
         }
         const nb = parseInt(payload.nbIndividus, 10);
-        if (!nb || nb < 5) {
-          return { statusCode: 400, headers, body: JSON.stringify({ error: 'Minimum 5 individus pour le plan Institution' }) };
+        const prixParCompte = _pricing.institutionPricePerAccount(nb);
+        if (!prixParCompte) {
+          return { statusCode: 400, headers, body: JSON.stringify({ error: 'Nombre de comptes invalide : ' + _pricing.INSTITUTION.minComptes + ' à ' + _pricing.INSTITUTION.maxComptes + ' individus.' }) };
         }
-        // Calcul prix dégressif (identique à confirmPayment.js)
-        const INST_PRICING = [
-          { minComptes: 50, prixParCompte: 10000 },
-          { minComptes: 20, prixParCompte: 14000 },
-          { minComptes: 5,  prixParCompte: 18000 },
-        ];
-        const tier = INST_PRICING.find(t => nb >= t.minComptes);
-        if (!tier) {
-          return { statusCode: 400, headers, body: JSON.stringify({ error: 'Aucun palier tarifaire trouvé' }) };
-        }
-        const prixParCompte = tier.prixParCompte;
         const prixTotal = prixParCompte * nb;
-        const creditsTotal = nb * 2000;
-        const expiry = new Date();
-        expiry.setFullYear(expiry.getFullYear() + 1);
-
-        await db.collection('users').doc(targetUid).update({
-          plan:                    'institution',
-          planExpiry:              expiry.toISOString(),
-          credits:                 admin.firestore.FieldValue.increment(creditsTotal),
-          institutionNbComptes:    nb,
-          institutionNom:          payload.institutionName || '',
-          institutionPrixTotal:    prixTotal,
+        const creditsTotal = nb * _pricing.INSTITUTION.creditsParCompte;
+        const instName = String(payload.institutionName || '').replace(/[<>]/g, '').trim().slice(0, 120);
+        const r = await adminActivate(targetUid, 'institution', {
+          nbComptes: nb, creditsMode: 'add', strictEstablishment: false, allowDowngrade: false, keepAllowed: false, updatedBy: 'admin',
+        }, {
+          institutionNom: instName,
+          institutionPrixTotal: prixTotal,
           institutionPrixParCompte: prixParCompte,
-          updatedAt:               new Date().toISOString(),
-          updatedBy:               'admin',
         });
 
         // Journaliser dans la collection institutions
         await db.collection('institutions').doc(targetUid).set({
           uid:             targetUid,
-          nom:             payload.institutionName || '',
+          nom:             instName,
           nbComptes:       nb,
           creditsAlloues:  creditsTotal,
           prixTotal:       prixTotal,
           prixParCompte:   prixParCompte,
           activatedAt:     new Date().toISOString(),
           activatedBy:     callerUid,
-          planExpiry:      expiry.toISOString(),
+          planExpiry:      r.out.planExpiry,
         }, { merge: true });
+        await auditAdd({ action: 'createInstitutionMember', by: callerUid, target: targetUid, nbComptes: nb, creditsTotal, planExpiry: r.out.planExpiry });
 
         return {
           statusCode: 200,
@@ -558,7 +543,7 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
           body: JSON.stringify({
             ok: true,
             msg: `Institution activée : ${nb} comptes, ${creditsTotal} crédits, ${prixTotal.toLocaleString('fr-FR')} FCFA`,
-            details: { nb, creditsTotal, prixTotal, prixParCompte },
+            details: { nb, creditsTotal, prixTotal, prixParCompte, planExpiry: r.out.planExpiry },
           }),
         };
       }
@@ -630,6 +615,7 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
       // ── Générer un lien d'upgrade à usage unique (48h) pour un utilisateur ──
       case 'generateUpgradeLink': {
         if (!targetUid) return { statusCode: 400, headers, body: JSON.stringify({ error: 'targetUid requis' }) };
+        if (!(await db.collection('users').doc(targetUid).get()).exists) return { statusCode: 404, headers, body: JSON.stringify({ error: 'Utilisateur introuvable' }) };
         const token = crypto.randomBytes(24).toString('hex');
         const expiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
         await db.collection('upgradeLinks').doc(token).set({
@@ -642,8 +628,9 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
       }
 
       // ── Appliquer un upgrade de palier (après paiement confirmé manuellement) ─
-      // Règle : date d'expiration INCHANGÉE, stock du nouveau palier accordé
-      // en PLEIN (pas d'incrément), prix plein différentiel (pas de prorata).
+      // Règle : expiration CONSERVÉE (1 an si le forfait n'était plus actif), solde de chimis =
+      // max(solde actuel, stock du nouveau palier) — jamais de baisse —, prix plein différentiel.
+      // Le palier cible doit être strictement supérieur au palier effectif.
       case 'applyUpgrade': {
         if (!targetUid || !payload?.targetPlan) {
           return { statusCode: 400, headers, body: JSON.stringify({ error: 'targetUid et targetPlan requis' }) };
@@ -651,42 +638,45 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
         if (!UPGRADE_PLAN_CONFIG[payload.targetPlan]) {
           return { statusCode: 400, headers, body: JSON.stringify({ error: 'Palier cible invalide' }) };
         }
-        const userRef = db.collection('users').doc(targetUid);
-        const userSnap = await userRef.get();
-        if (!userSnap.exists) return { statusCode: 404, headers, body: JSON.stringify({ error: 'Utilisateur introuvable' }) };
-        const userData = userSnap.data();
-        const ancienPlan = userData.plan || 'gratuit';
         const nouveauConfig = UPGRADE_PLAN_CONFIG[payload.targetPlan];
-        const ancienPrix = UPGRADE_PLAN_CONFIG[ancienPlan]?.prixFCFA || 0;
-        const montant = Math.max(0, nouveauConfig.prixFCFA - ancienPrix);
-
-        await userRef.update({
-          plan: payload.targetPlan,
-          credits: nouveauConfig.credits, // stock plein, pas d'incrément — planExpiry non touché
-          updatedAt: new Date().toISOString(),
-          updatedBy: 'admin_upgrade',
+        const userRef = db.collection('users').doc(targetUid);
+        const applied = await db.runTransaction(async (t) => {
+          const us = await t.get(userRef);
+          if (!us.exists) throw httpError(404, 'user_unknown', 'Utilisateur introuvable');
+          const u = us.data() || {};
+          const now = Date.now();
+          const effective = _pricing.effectivePlan(u, now);
+          if (_pricing.ESTABLISHMENT_PLANS.includes(effective) || _pricing.planRank(payload.targetPlan) <= _pricing.planRank(effective)) {
+            throw httpError(409, 'not_an_upgrade', 'Le palier cible n\'est pas supérieur au forfait actuel (' + effective + ').');
+          }
+          const r = _payments.activationUpdates(u, payload.targetPlan, { now, creditsMode: 'max', keepExpiryOnUpgrade: true });
+          t.update(userRef, Object.assign({}, r.out, { updatedAt: new Date(now).toISOString(), updatedBy: 'admin_upgrade' }));
+          const ancienPrix = (UPGRADE_PLAN_CONFIG[effective] && UPGRADE_PLAN_CONFIG[effective].prixFCFA) || 0;
+          return { email: u.email || '', ancienPlan: effective, montant: Math.max(0, nouveauConfig.prixFCFA - ancienPrix), out: r.out };
         });
 
         await db.collection('upgrades').add({
           uid: targetUid,
-          email: userData.email || '',
-          ancienPlan,
+          email: applied.email,
+          ancienPlan: applied.ancienPlan,
           nouveauPlan: payload.targetPlan,
-          montant,
+          montant: applied.montant,
           appliedAt: new Date().toISOString(),
         });
 
-        if (payload.token) {
+        if (payload.token && /^[a-f0-9]{48}$/.test(String(payload.token))) {
           try { await db.collection('upgradeLinks').doc(payload.token).update({ used: true, usedAt: new Date().toISOString() }); } catch (_) {}
         }
+        await auditAdd({ action: 'applyUpgrade', by: callerUid, target: targetUid, from: applied.ancienPlan, to: payload.targetPlan, montant: applied.montant });
 
-        return { statusCode: 200, headers, body: JSON.stringify({ ok: true, msg: `Upgrade appliqué : ${ancienPlan} → ${payload.targetPlan} (${montant} FCFA, expiration inchangée)` }) };
+        return { statusCode: 200, headers, body: JSON.stringify({ ok: true, msg: `Upgrade appliqué : ${applied.ancienPlan} → ${payload.targetPlan} (${applied.montant} FCFA, expiration ${applied.out.planExpiry ? 'au ' + applied.out.planExpiry.slice(0, 10) : 'conservée'})`, planExpiry: applied.out.planExpiry || null }) };
       }
 
       // ═══════════════ MODULE AMBASSADEURS ═══════════════
 
       // Donner / retirer le rôle admin (custom claim `admin`) à un compte existant, par e-mail.
-      // Le claim sert aux règles Firestore ; les fonctions serveur lisent ADMIN_UIDS (variable Netlify).
+      // Le claim `admin` est reconnu PAR LES RÈGLES FIRESTORE ET PAR LES FONCTIONS (sec.isAdmin) :
+      // plus besoin d'ajouter l'UID dans ADMIN_UIDS. Au retrait, les sessions du compte sont révoquées.
       case 'setAdminClaim': {
         const email = String((payload && payload.email) || '').trim().toLowerCase();
         const makeAdmin = !!(payload && payload.admin);
@@ -700,8 +690,12 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
           return { statusCode: 400, headers, body: JSON.stringify({ error: 'Vous ne pouvez pas retirer votre propre rôle admin.' }) };
         }
         await admin.auth().setCustomUserClaims(rec.uid, Object.assign({}, rec.customClaims || {}, { admin: makeAdmin }));
-        await db.collection('admin_audit').add({ action: 'setAdminClaim', admin: makeAdmin, target: rec.uid, by: callerUid, at: new Date().toISOString() });
-        return { statusCode: 200, headers, body: JSON.stringify({ ok: true, uid: rec.uid, admin: makeAdmin, note: 'Le compte doit se reconnecter pour que le rôle soit pris en compte. Pour les fonctions serveur, ajoutez aussi son identifiant dans ADMIN_UIDS (Netlify).' }) };
+        if (!makeAdmin) { try { await admin.auth().revokeRefreshTokens(rec.uid); } catch (_e) {} }
+        await auditAdd({ action: 'setAdminClaim', admin: makeAdmin, target: rec.uid, by: callerUid });
+        const stillByEnv = !makeAdmin && sec.adminUids().has(rec.uid);
+        return { statusCode: 200, headers, body: JSON.stringify({ ok: true, uid: rec.uid, admin: makeAdmin, note: makeAdmin
+          ? 'Le compte doit se reconnecter pour que le rôle soit pris en compte (règles Firestore ET fonctions serveur).'
+          : 'Rôle retiré (sessions révoquées).' + (stillByEnv ? ' Attention : cet UID est encore listé dans ADMIN_UIDS / anciens comptes : il reste admin tant qu\'il y figure.' : '') }) };
       }
 
       // Réglages du programme ambassadeur (taux de commission, chimis d'activation par pack)
@@ -725,6 +719,12 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
           act[k] = n;
         }
         const doc = { rateFirstMonth: pctFirst / 100, rateBase: pctBase / 100, firstMonthDays: Math.round(days), activationChimis: act };
+        // Taux des campagnes de groupe (optionnel ; sinon = taux de base).
+        if (p.rateGroupPct !== undefined && p.rateGroupPct !== null && p.rateGroupPct !== '') {
+          const pg = Number(p.rateGroupPct);
+          if (!Number.isFinite(pg) || pg < 0 || pg > 50) return { statusCode: 400, headers, body: JSON.stringify({ error: 'Taux de groupe entre 0 et 50 %.' }) };
+          doc.rateGroup = pg / 100;
+        }
         await db.collection('config').doc('ambassadorProgram').set(Object.assign({}, doc, { updated_at: new Date().toISOString(), updated_by: callerUid }), { merge: true });
         return { statusCode: 200, headers, body: JSON.stringify({ ok: true, program: ambProgramFrom(doc) }) };
       }
@@ -751,12 +751,7 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
         const u = uSnap.exists ? (uSnap.data() || {}) : {};
         const rawName = u.prenom || u.firstName || u.displayName || email.split('@')[0];
         const base = String(rawName).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]/g, '').slice(0, 12).toUpperCase() || 'AMB';
-        let code = '';
-        for (let i = 0; i < 10 && !code; i++) {
-          const cand = 'AMB-' + base + (i < 5 ? Math.floor(10 + Math.random() * 90) : Math.floor(100 + Math.random() * 900));
-          const dup = await db.collection('ambassadors').where('code', '==', cand).limit(1).get();
-          if (dup.empty) code = cand;
-        }
+        const code = await uniqueAmbassadorCode(base);
         if (!code) return { statusCode: 500, headers, body: JSON.stringify({ error: 'Impossible de générer un code unique, réessayez.' }) };
         const nowIso = new Date().toISOString();
         await ambRef.set({
@@ -773,8 +768,9 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
         return { statusCode: 200, headers, body: JSON.stringify({ ok: true, ambassadors: list }) };
       }
 
-      // Valider une demande pending → génère le code, passe en active/eclaireur
+      // Valider une demande pending → génère un code UNIQUE, passe en active/eclaireur
       case 'ambassadorApprove': {
+        if (!targetUid) return { statusCode: 400, headers, body: JSON.stringify({ error: 'targetUid requis' }) };
         const ambRef = db.collection('ambassadors').doc(targetUid);
         const ambSnap = await ambRef.get();
         if (!ambSnap.exists) return { statusCode: 404, headers, body: JSON.stringify({ error: 'Demande introuvable' }) };
@@ -783,9 +779,11 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
           return { statusCode: 200, headers, body: JSON.stringify({ ok: true, code: ambData.code, msg: 'Déjà actif.' }) };
         }
         const userSnap = await db.collection('users').doc(targetUid).get();
-        const userData = userSnap.data() || {}; const rawPrenom = userData.prenom || userData.firstName || userData.displayName || (userData.email || 'AMB').split('@')[0]; const prenom = String(rawPrenom).replace(/[^a-zA-ZÀ-ÿ]/g, '').toUpperCase().substring(0, 6) || 'AMB';
-        const suffix = Math.floor(10 + Math.random() * 90);
-        const code = `AMB-${prenom}${suffix}`;
+        const userData = userSnap.data() || {};
+        const rawPrenom = userData.prenom || userData.firstName || userData.displayName || (userData.email || 'AMB').split('@')[0];
+        const prenom = String(rawPrenom).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z]/g, '').toUpperCase().substring(0, 6) || 'AMB';
+        const code = await uniqueAmbassadorCode(prenom);
+        if (!code) return { statusCode: 500, headers, body: JSON.stringify({ error: 'Impossible de générer un code unique, réessayez.' }) };
         await ambRef.set({
           code, status: 'active', level: 'eclaireur',
           activatedAt: new Date().toISOString(),
@@ -809,98 +807,48 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
       }
 
       // Confirmer un paiement reçu manuellement (Mobile Money hors ligne) :
-      // remplace le webhook auto absent — c'est le geste manuel de l'admin qui
-      // déclenche l'event "paid" + crée la ligne de commission due.
+      // le geste manuel de l'admin déclenche l'event "paid" + crée la ligne de commission due.
       // targetUid = uid de l'ÉTUDIANT qui vient de payer.
+      // IDEMPOTENT : la commission a un identifiant déterministe (clé = payload.paymentRef si fourni, sinon
+      // étudiant + forfait + montant + jour) → un double clic ne crée jamais deux commissions ; le bonus
+      // d'activation est accordé dans une transaction (une seule fois par compte).
+      // Refusé si une commission existe déjà pour un paiement EN LIGNE du même forfait (sauf payload.force=true).
       case 'ambassadorConfirmPayment': {
         const { plan, amountPaid } = payload || {};
-        if (!plan || !amountPaid) {
-          return { statusCode: 400, headers, body: JSON.stringify({ error: 'plan et amountPaid requis' }) };
+        const amt = Number(amountPaid);
+        const planKey = String(plan || '').toLowerCase().trim();
+        if (!targetUid) return { statusCode: 400, headers, body: JSON.stringify({ error: 'targetUid requis' }) };
+        if (!planKey || !(_pricing.PLAN_CONFIG[planKey] || planKey === 'institution') || !Number.isInteger(amt) || amt <= 0 || amt > 100000000) {
+          return { statusCode: 400, headers, body: JSON.stringify({ error: 'plan valide et amountPaid (entier > 0) requis' }) };
+        }
+        const payRef = String(payload.paymentRef || '').trim();
+        if (payRef && !/^[A-Za-z0-9_.-]{3,80}$/.test(payRef)) {
+          return { statusCode: 400, headers, body: JSON.stringify({ error: 'paymentRef invalide' }) };
         }
         const studentSnap = await db.collection('users').doc(targetUid).get();
         if (!studentSnap.exists) return { statusCode: 404, headers, body: JSON.stringify({ error: 'Étudiant introuvable' }) };
-        const studentData = studentSnap.data();
-        const refCode = studentData.ambassadorRef;
 
-        if (!refCode) {
-          // Règle d'or F4 : pas de code au moment du paiement = pas de commission.
-          return { statusCode: 200, headers, body: JSON.stringify({ ok: true, commission: null, msg: 'Aucun code ambassadeur associé — pas de commission.' }) };
+        if (payload.force !== true) {
+          const online = await db.collection('ambassador_commissions').where('referred_user_id', '==', targetUid).limit(50).get();
+          if (online.docs.some((d) => { const c = d.data(); return c.source === 'easytransact' && c.plan === planKey; })) {
+            return { statusCode: 200, headers, body: JSON.stringify({ ok: true, commission: null, msg: 'Une commission existe déjà pour le paiement en ligne de ce forfait — pas de double commission.' }) };
+          }
         }
-
-        // Anti-auto-parrainage : le code appartient-il à l'étudiant lui-même ?
-        const ambQuery = await db.collection('ambassadors').where('code', '==', refCode).limit(1).get();
-        if (ambQuery.empty) {
-          return { statusCode: 200, headers, body: JSON.stringify({ ok: true, commission: null, msg: 'Code ambassadeur introuvable.' }) };
-        }
-        const ambDoc = ambQuery.docs[0];
-        const ambassadorUid = ambDoc.id;
-        const ambData = ambDoc.data();
-
-        const ambassadorUserSnap = await db.collection('users').doc(ambassadorUid).get(); const ambassadorUser = ambassadorUserSnap.exists ? (ambassadorUserSnap.data() || {}) : {}; const normEmail = v => String(v || '').trim().toLowerCase(); const normPhone = v => String(v || '').replace(/[^0-9]/g, ''); const sameIdentity = ambassadorUid === targetUid || (normEmail(ambassadorUser.email) && normEmail(ambassadorUser.email) === normEmail(studentData.email)) || (normPhone(ambassadorUser.phone || ambassadorUser.telephone || ambassadorUser.tel) && normPhone(ambassadorUser.phone || ambassadorUser.telephone || ambassadorUser.tel) === normPhone(studentData.phone || studentData.telephone || studentData.tel));
-        if (sameIdentity) {
-          return { statusCode: 200, headers, body: JSON.stringify({ ok: true, commission: null, msg: '⚠️ Auto-parrainage détecté — commission bloquée.' }) };
-        }
-        if (ambData.status !== 'active') {
-          return { statusCode: 200, headers, body: JSON.stringify({ ok: true, commission: null, msg: 'Code ambassadeur suspendu — pas de commission.' }) };
-        }
-
-        const prog = await getAmbProgram();
-        const rate = (() => {
-          if (typeof ambData.customRate === 'number' && ambData.customRate >= 0 && ambData.customRate <= 0.5) return ambData.customRate;
-          const activatedAt = ambData.activatedAt ? new Date(ambData.activatedAt) : null;
-          if (activatedAt && (Date.now() - activatedAt.getTime()) <= prog.firstMonthDays * 24 * 3600 * 1000) return prog.rateFirstMonth;
-          return prog.rateBase;
-        })();
-        const commissionAmount = Math.round(amountPaid * rate);
-
-        // Flag anti-abus : plusieurs filleuls payants différents le même jour
-        // pour ce même ambassadeur → signalé pour vérification manuelle,
-        // sans bloquer la commission (évite les faux positifs).
-        const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
-        const todaySnap = await db.collection('ambassador_commissions')
-          .where('ambassador_id', '==', ambassadorUid)
-          .where('created_at', '>=', todayStart.toISOString())
-          .get();
-        const distinctReferredToday = new Set(todaySnap.docs.map(d => d.data().referred_user_id));
-        const flagged = distinctReferredToday.size >= 3;
-
-        const commissionRef = await db.collection('ambassador_commissions').add({
-          ambassador_id: ambassadorUid,
-          referred_user_id: targetUid,
-          plan, gross_amount: amountPaid, net_amount: amountPaid, rate,
-          commission_amount: commissionAmount,
-          status: 'due',
-          flagged_for_review: flagged,
-          created_at: new Date().toISOString(),
+        const key = payRef ? 'man_' + payRef : ['man', targetUid, planKey, amt, new Date().toISOString().slice(0, 10)].join('_');
+        const r = await _payments.commissionCore(db, {
+          uid: targetUid, plan: planKey, amount: amt, product: 'plan',
+          commissionId: key, eventKey: key, ref: payRef || null, source: 'manuel',
         });
-
-        await db.collection('ambassador_events').add({
-          code: refCode, type: 'paid', referred_user_id: targetUid,
-          plan, amount: amountPaid, net_amount: amountPaid, created_at: new Date().toISOString(),
-        });
-
-        // Chimis offerts au filleul à l'activation de son pack (réglables dans l'admin ; une seule fois par étudiant)
-        let activationChimis = 0;
-        const planKey = String(plan).toLowerCase().trim();
-        const bonus = (prog.activationChimis && prog.activationChimis[planKey]) || 0;
-        if (bonus > 0 && !studentData.ambassadorActivationBonusAt) {
-          await db.collection('users').doc(targetUid).set({
-            credits: admin.firestore.FieldValue.increment(bonus),
-            ambassadorActivationBonusAt: new Date().toISOString(),
-            ambassadorActivationBonus: bonus,
-          }, { merge: true });
-          await db.collection('ambassador_events').add({
-            code: refCode, type: 'activation_chimis', referred_user_id: targetUid, plan, chimis: bonus, created_at: new Date().toISOString(),
-          });
-          activationChimis = bonus;
-        }
-
-        // Éclaireur → Ambassadeur au 1er paid
-        if (ambData.level === 'eclaireur') {
-          await db.collection('ambassadors').doc(ambassadorUid).set({ level: 'ambassadeur' }, { merge: true });
-        }
-
-        return { statusCode: 200, headers, body: JSON.stringify({ ok: true, commission: { id: commissionRef.id, amount: commissionAmount, ambassadorUid, rate }, activationChimis }) };
+        const NO = {
+          no_code: 'Aucun code ambassadeur associé — pas de commission.',
+          unknown_code: 'Code ambassadeur introuvable.',
+          self_referral: '⚠️ Auto-parrainage détecté — commission bloquée.',
+          inactive_code: 'Code ambassadeur suspendu — pas de commission.',
+          no_amount_or_plan: 'Montant ou forfait invalide.',
+        };
+        if (NO[r.result]) return { statusCode: 200, headers, body: JSON.stringify({ ok: true, commission: null, msg: NO[r.result] }) };
+        await auditAdd({ action: 'ambassadorConfirmPayment', by: callerUid, target: targetUid, plan: planKey, amount: amt, commissionId: r.id, already: !!r.already });
+        return { statusCode: 200, headers, body: JSON.stringify({ ok: true, already: !!r.already, commission: { id: r.id, amount: r.amount, ambassadorUid: r.ambassadorUid, rate: r.rate }, activationChimis: r.activationChimis || 0 }) };
       }
 
       // Marquer une commission comme payée (Mobile Money) après versement.
@@ -912,9 +860,9 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
         const commRef = db.collection('ambassador_commissions').doc(commissionId);
         const result = await db.runTransaction(async (tx) => {
           const commSnap = await tx.get(commRef);
-          if (!commSnap.exists) throw new Error('Commission introuvable');
+          if (!commSnap.exists) throw httpError(404, 'commission_unknown', 'Commission introuvable');
           const comm = commSnap.data();
-          if (comm.status !== 'due') throw new Error(`Commission déjà au statut "${comm.status}"`);
+          if (comm.status !== 'due') throw httpError(409, 'commission_state', `Commission déjà au statut "${comm.status}"`);
           const ambRef = db.collection('ambassadors').doc(comm.ambassador_id);
           const ambSnap = await tx.get(ambRef);
           const clawbackBalance = ambSnap.exists ? (ambSnap.data().clawback_balance || 0) : 0;
@@ -951,9 +899,9 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
         const commRef = db.collection('ambassador_commissions').doc(commissionId);
         const result = await db.runTransaction(async (tx) => {
           const commSnap = await tx.get(commRef);
-          if (!commSnap.exists) throw new Error('Commission introuvable');
+          if (!commSnap.exists) throw httpError(404, 'commission_unknown', 'Commission introuvable');
           const comm = commSnap.data();
-          if (comm.status !== 'paid') throw new Error('Seule une commission déjà versée ("paid") peut faire l’objet d’un clawback.');
+          if (comm.status !== 'paid') throw httpError(409, 'commission_state', 'Seule une commission déjà versée ("paid") peut faire l’objet d’un clawback.');
           const ambRef = db.collection('ambassadors').doc(comm.ambassador_id);
           const clawbackAmount = comm.net_paid_amount ?? comm.commission_amount;
           tx.update(commRef, {
@@ -995,6 +943,81 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
         return { statusCode: 200, headers, body: JSON.stringify({ ok: true }) };
       }
 
+      // ═══════════════ PAIEMENTS EN LIGNE (EasyTransact) ═══════════════
+
+      // Liste des derniers paiements (toutes intentions), filtrable par statut.
+      case 'listPayments': {
+        const status = payload && typeof payload.status === 'string' ? payload.status : '';
+        let q = db.collection(_payments.COLL);
+        if (status && /^[a-z_]{2,20}$/.test(status)) q = q.where('status', '==', status);
+        const snap = await q.limit(300).get();
+        const payments = snap.docs.map((d) => {
+          const it = d.data();
+          return {
+            ref: it.ref, status: it.status, uid: it.uid, email: it.email || '', product: it.product,
+            plan: it.plan || null, pack: it.pack || null, nbComptes: it.nbComptes || null, label: it.label,
+            amount: it.amount, providerAmount: it.providerAmount ?? null, providerStatus: it.providerStatus || null,
+            providerRef: it.providerRef || null, createdAt: it.createdAt, paidAt: it.paidAt || null,
+            lastCheckAt: it.lastCheckAt || null, lastCheckError: it.lastCheckError || null,
+            reviewReason: it.reviewReason || null, postDone: !!it.postDone, postError: it.postError || null,
+            lastWebhookAt: it.lastWebhookAt || null, lastWebhookSignature: it.lastWebhookSignature || null,
+            fulfilledBy: it.fulfilledBy || null,
+          };
+        }).sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || ''))).slice(0, 200);
+        return { statusCode: 200, headers, body: JSON.stringify({ ok: true, payments }) };
+      }
+
+      // Revérifier un paiement auprès de l'API EasyTransact (ignore la limitation de fréquence).
+      // payload.reopen=true : revérifie aussi un paiement « rejected » (seul un SUCCESS validé l'active).
+      case 'recheckPayment': {
+        const ref = String(payload?.ref || '');
+        if (!PAY_REF_RE.test(ref)) return { statusCode: 400, headers, body: JSON.stringify({ error: 'Référence invalide' }) };
+        const view = await _payments.reconcile(db, ref, { force: true, source: 'admin', reopen: payload?.reopen === true });
+        if (!view) return { statusCode: 404, headers, body: JSON.stringify({ error: 'Paiement introuvable' }) };
+        await auditAdd({ action: 'recheckPayment', ref, by: callerUid, reopen: payload?.reopen === true, result: view.status });
+        return { statusCode: 200, headers, body: JSON.stringify({ ok: true, payment: view, msg: 'Statut : ' + view.status + (view.apiError ? ' (API EasyTransact injoignable)' : '') }) };
+      }
+
+      // Valider manuellement un paiement (après vérification dans le tableau de bord EasyTransact).
+      // Statuts validables : review, expired, failed, create_failed (JAMAIS « pending » : aucune preuve de paiement ;
+      // JAMAIS « rejected » / « reversed » : décisions finales). payload : { ref, confirm:'VALIDER', paidAmount,
+      // override?: true, reason? }. paidAmount (entier > 0) doit être >= au montant dû, sauf override=true avec un motif.
+      case 'approvePayment': {
+        const ref = String(payload?.ref || '');
+        if (!PAY_REF_RE.test(ref)) return { statusCode: 400, headers, body: JSON.stringify({ error: 'Référence invalide' }) };
+        if (payload?.confirm !== 'VALIDER') return { statusCode: 400, headers, body: JSON.stringify({ error: 'Confirmation « VALIDER » requise' }) };
+        const s = await db.collection(_payments.COLL).doc(ref).get();
+        if (!s.exists) return { statusCode: 404, headers, body: JSON.stringify({ error: 'Paiement introuvable' }) };
+        const it = s.data();
+        const st = it.status;
+        if (st === 'paid') return { statusCode: 200, headers, body: JSON.stringify({ ok: true, msg: 'Déjà activé' }) };
+        if (st === 'pending' || st === 'creating') return { statusCode: 400, headers, body: JSON.stringify({ error: 'Paiement encore en attente : aucune preuve de paiement. Utilisez « Revérifier » ou attendez la confirmation de l\'opérateur.' }) };
+        if (!['review', 'expired', 'failed', 'create_failed'].includes(st)) return { statusCode: 400, headers, body: JSON.stringify({ error: 'Statut non validable : ' + st }) };
+        const paidAmount = Number(payload?.paidAmount);
+        if (!Number.isFinite(paidAmount) || paidAmount <= 0) return { statusCode: 400, headers, body: JSON.stringify({ error: 'paidAmount (montant réellement reçu) requis' }) };
+        const override = payload?.override === true;
+        const reason = String(payload?.reason || '').replace(/[<>]/g, '').trim().slice(0, 300);
+        if (paidAmount + 0.5 < Number(it.amount)) {
+          if (!override || reason.length < 5) return { statusCode: 400, headers, body: JSON.stringify({ error: 'Montant reçu (' + paidAmount + ') inférieur au montant dû (' + it.amount + ') : confirmez avec override=true et un motif (5 caractères min.).' }) };
+        }
+        await _payments.fulfill(db, ref, null, { by: 'admin:' + callerUid, paidAmount, override: override && paidAmount + 0.5 < Number(it.amount) ? 'override: ' + reason : undefined });
+        await auditAdd({ action: 'approvePayment', ref, by: callerUid, previousStatus: st, paidAmount, expected: it.amount, override, reason });
+        return { statusCode: 200, headers, body: JSON.stringify({ ok: true, msg: 'Paiement validé et achat activé' }) };
+      }
+
+      // Refuser un paiement (montant incorrect, transaction étrangère…). Libère la place de campagne.
+      // Décision FINALE : ni webhook ni tâche planifiée ne la rouvrent.
+      case 'rejectPayment': {
+        const ref = String(payload?.ref || '');
+        if (!PAY_REF_RE.test(ref)) return { statusCode: 400, headers, body: JSON.stringify({ error: 'Référence invalide' }) };
+        const s = await db.collection(_payments.COLL).doc(ref).get();
+        if (!s.exists) return { statusCode: 404, headers, body: JSON.stringify({ error: 'Paiement introuvable' }) };
+        if (s.data().status === 'paid') return { statusCode: 400, headers, body: JSON.stringify({ error: 'Paiement déjà activé : retirez l\'avantage manuellement si nécessaire.' }) };
+        await _payments.markFinal(db, ref, 'rejected', { rejectedBy: callerUid, rejectReason: String(payload?.reason || '').replace(/[<>]/g, '').slice(0, 300) });
+        await auditAdd({ action: 'rejectPayment', ref, by: callerUid });
+        return { statusCode: 200, headers, body: JSON.stringify({ ok: true, msg: 'Paiement refusé' }) };
+      }
+
       default:
         return { statusCode: 400, headers, body: JSON.stringify({ error: `Action inconnue : ${action}` }) };
     }
@@ -1002,7 +1025,7 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
   } catch (e) {
     console.error('adminAction error:', e);
     // Ne jamais renvoyer le détail technique au navigateur (fuite d'information)
-    const st = e && Number.isInteger(e.status) && e.status >= 400 && e.status < 500 ? e.status : 500;
-    return { statusCode: st, headers, body: JSON.stringify({ error: st === 500 ? 'Erreur serveur' : (e.message || 'Requête invalide') }) };
+    const pe = sec.publicError(e, 'Erreur serveur');
+    return { statusCode: pe.status, headers, body: JSON.stringify({ error: pe.message, code: (e && typeof e.code === 'string' && pe.status < 500) ? e.code : undefined }) };
   }
 };

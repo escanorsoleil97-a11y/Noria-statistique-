@@ -2,51 +2,80 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Admins : UID historiques (inchangés) + custom claim optionnel `admin: true`
-    // (ajout non régressif : permet de retirer les UID en dur plus tard).
+    // Admins : custom claim `admin: true` (posé par adminAction/setAdminClaim) +
+    // 2 UID historiques conservés en SECOURS pour ne pas verrouiller l'admin tant
+    // que le claim n'a pas été posé sur ces comptes. Une fois le claim posé et le
+    // token rafraîchi (déconnexion/reconnexion), supprimer la liste d'UID ci-dessous.
+    // Note : ces UID sont publics (le dépôt est lisible) ; ils ne sont pas un secret.
     function isAdmin() {
       return request.auth != null
-        && (request.auth.uid in [
+        && (request.auth.token.get('admin', false) == true
+            || request.auth.uid in [
               '0f9FMESHK6gq5Gl77tquCETbFow1',
               'SBATLA0GmVbeYWWpWrPoRTTveb32'
-            ]
-            || request.auth.token.get('admin', false) == true);
+            ]);
     }
 
     // --- Profil utilisateur ---
-    // On sépare : l'utilisateur peut créer/lire son profil, mais ne peut PAS
-    // modifier les champs sensibles (credits, plan, plan_expired...) qui ne
-    // doivent être écrits que côté serveur (Admin SDK dans tes fonctions
-    // Netlify, qui n'est pas soumis à ces règles).
+    // LISTE BLANCHE (hasOnly) à la création ET à la mise à jour : tout champ non
+    // listé (referredBy, referredByUid, referralCode, ambassadorRef, spaces,
+    // champs téléphone, pdfAccessMonth, totalAiActions, lastFreeCreditAt,
+    // referralChimiGranted, accessProfile, accessCampaignId, role, admin,
+    // planExpiry, ...) est refusé : il ne peut être écrit que côté serveur
+    // (Admin SDK, qui contourne ces règles). Un nouveau champ sensible ajouté
+    // plus tard est donc refusé par défaut.
     match /users/{userId} {
       allow read: if request.auth != null && request.auth.uid == userId;
 
-      // Création : le profil initial ne peut PAS s'attribuer un plan payant, des
-      // crédits supérieurs au crédit gratuit (10) ni des gains de parrainage.
+      // Création : profil initial minimal. Plan = gratuit, crédits <= 10.
+      // referredBy / referralEarnings / referralCount ne sont tolérés que dans leur
+      // valeur neutre (null / 0), au cas où un ancien client les envoie encore.
       allow create: if request.auth != null
         && request.auth.uid == userId
+        && request.resource.data.keys().hasOnly([
+             'email', 'matricule', 'plan', 'credits', 'createdAt',
+             'emailVerified', 'kickCount', 'profil', 'acqSrc',
+             'referredBy', 'referralEarnings', 'referralCount'])
         && request.resource.data.get('plan', 'gratuit') == 'gratuit'
+        && request.resource.data.get('credits', 0) is number
+        && request.resource.data.get('credits', 0) >= 0
         && request.resource.data.get('credits', 0) <= 10
         && request.resource.data.get('referralEarnings', 0) == 0
         && request.resource.data.get('referralCount', 0) == 0
-        && !request.resource.data.keys().hasAny(['role', 'admin', 'planExpiry',
-             'institutionNbComptes', 'referralBonusGiven', 'usageLog',
-             'questClaims', 'weekActionLog', 'suspended', 'fraudExcluded',
-             'gobeletWins']);
+        && request.resource.data.get('referredBy', null) == null
+        && request.resource.data.get('kickCount', 0) == 0
+        && (!('email' in request.resource.data)
+            || (request.resource.data.email is string && request.resource.data.email.size() <= 320))
+        && (!('matricule' in request.resource.data)
+            || (request.resource.data.matricule is string && request.resource.data.matricule.size() <= 32))
+        && (!('createdAt' in request.resource.data)
+            || (request.resource.data.createdAt is string && request.resource.data.createdAt.size() <= 40))
+        && (!('emailVerified' in request.resource.data)
+            || request.resource.data.emailVerified is bool)
+        && (!('profil' in request.resource.data)
+            || request.resource.data.profil == null
+            || (request.resource.data.profil is string && request.resource.data.profil.size() <= 40))
+        && (!('acqSrc' in request.resource.data)
+            || (request.resource.data.acqSrc is string && request.resource.data.acqSrc.size() <= 100));
 
+      // Mise à jour : seuls ces 4 champs, écrits par le client (matricule
+      // auto-généré une seule fois, profil déclaré, suivi d'appareils anti-fraude).
       allow update: if request.auth != null
         && request.auth.uid == userId
-        // Liste blanche : seuls ces champs, écrits par le client dans index.html
-        // (matricule auto-généré, profil déclaré au premier login, tracking
-        // d'appareils anti-fraude), peuvent être modifiés depuis le navigateur.
-        // Tout le reste (credits, plan, role, admin, weekActionLog, usageLog,
-        // questClaims, referralEarnings, etc.) ne peut être écrit que côté
-        // serveur (Admin SDK dans les fonctions Netlify), qui n'est pas soumis
-        // à ces règles. Une liste blanche protège aussi tout nouveau champ
-        // sensible ajouté plus tard : il est refusé par défaut au lieu d'être
-        // ouvert par défaut.
         && request.resource.data.diff(resource.data).affectedKeys()
-             .hasOnly(['matricule', 'profil', 'recentDevices', 'lastDeviceAlertAt']);
+             .hasOnly(['matricule', 'profil', 'recentDevices', 'lastDeviceAlertAt'])
+        // matricule : posé une seule fois, jamais modifié ensuite.
+        && (!('matricule' in request.resource.data.diff(resource.data).affectedKeys())
+            || (!('matricule' in resource.data)
+                && request.resource.data.matricule is string
+                && request.resource.data.matricule.size() <= 32))
+        && (!('profil' in request.resource.data.diff(resource.data).affectedKeys())
+            || request.resource.data.profil == null
+            || (request.resource.data.profil is string && request.resource.data.profil.size() <= 40))
+        && (!('recentDevices' in request.resource.data.diff(resource.data).affectedKeys())
+            || (request.resource.data.recentDevices is list && request.resource.data.recentDevices.size() <= 8))
+        && (!('lastDeviceAlertAt' in request.resource.data.diff(resource.data).affectedKeys())
+            || (request.resource.data.lastDeviceAlertAt is string && request.resource.data.lastDeviceAlertAt.size() <= 40));
 
       allow delete: if false;
     }
@@ -58,13 +87,20 @@ service cloud.firestore {
 
     // Comptes gérés par un titulaire du forfait Institution (instSaveComptes/
     // instLoadComptes dans index.html). Le document appartient au titulaire
-    // (userId = son propre uid) ; seul lui peut lire/écrire la liste de ses
-    // comptes. Une limite de taille évite qu'un document dérive au-delà du
-    // raisonnable pour une liste de comptes.
+    // (userId = son propre uid). L'ancienne règle utilisait request.resource en
+    // lecture (indéfini => toute lecture refusée) et size() compte les CLÉS, pas
+    // les octets. Lecture = resource.data ; écriture = clés bornées + liste bornée
+    // (la limite dure de 1 Mio par document reste appliquée par Firestore).
     match /institution_members/{userId} {
-      allow read, write: if request.auth != null
+      allow read: if request.auth != null && request.auth.uid == userId;
+      allow create, update: if request.auth != null
         && request.auth.uid == userId
-        && request.resource.data.size() < 500000;
+        && request.resource.data.keys().hasOnly(['members', 'updatedAt'])
+        && request.resource.data.get('members', []) is list
+        && request.resource.data.get('members', []).size() <= 1000
+        && (!('updatedAt' in request.resource.data)
+            || (request.resource.data.updatedAt is string && request.resource.data.updatedAt.size() <= 40));
+      allow delete: if request.auth != null && request.auth.uid == userId;
     }
 
     // --- Questionnaires (c'est ici que passe l'import Excel + publication) ---
@@ -81,6 +117,9 @@ service cloud.firestore {
 
       // Lecture d'UN questionnaire par son identifiant (le lien répondant) : publique.
       // Lecture de la LISTE : fermée, pour qu'on ne puisse pas énumérer tous les questionnaires.
+      // NB : le document expose owner_uid et la configuration du questionnaire à
+      // quiconque connaît l'identifiant (repondre.html le lit en REST sans auth).
+      // Pour le masquer il faudrait passer par une fonction serveur.
       allow get: if true;
       allow list: if false;
       allow update, delete: if false;
@@ -136,12 +175,30 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // history : journal d'actions de l'utilisateur (addHistory dans index.html).
+    // Champs écrits par le client : action, detail, date, tab, refId, uid, ts.
+    // Les règles ne peuvent PAS limiter le débit d'écriture : un vrai rate limit
+    // exige une fonction serveur (ou App Check + quotas Firestore).
     match /history/{docId} {
       allow read: if request.auth != null
         && resource.data.uid == request.auth.uid;
       allow create: if request.auth != null
         && request.resource.data.uid == request.auth.uid
-        && request.resource.data.size() <= 50;
+        && request.resource.data.keys().hasOnly(['action', 'detail', 'date', 'tab', 'refId', 'uid', 'ts'])
+        && request.resource.data.keys().hasAll(['action', 'uid'])
+        && request.resource.data.action is string
+        && request.resource.data.action.size() <= 200
+        && (!('detail' in request.resource.data)
+            || (request.resource.data.detail is string && request.resource.data.detail.size() <= 2000))
+        && (!('date' in request.resource.data)
+            || (request.resource.data.date is string && request.resource.data.date.size() <= 60))
+        && (!('tab' in request.resource.data)
+            || (request.resource.data.tab is string && request.resource.data.tab.size() <= 60))
+        && (!('refId' in request.resource.data)
+            || request.resource.data.refId == null
+            || (request.resource.data.refId is string && request.resource.data.refId.size() <= 200)
+            || request.resource.data.refId is number)
+        && (!('ts' in request.resource.data) || request.resource.data.ts is number);
     }
 
     match /etablissements/{id} {
@@ -193,9 +250,18 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // _spi_logs : télémétrie d'erreurs IA envoyée par le navigateur (ts, provider,
+    // err, promptChars). Aucun uid n'est écrit par le client : on ne peut donc pas
+    // l'imposer ; s'il est présent il doit être celui de l'appelant. Pas de rate
+    // limit possible dans les règles (voir history).
     match /_spi_logs/{id} {
       allow create: if request.auth != null
-        && request.resource.data.size() <= 50;
+        && request.resource.data.keys().hasOnly(['ts', 'provider', 'err', 'promptChars', 'uid'])
+        && (!('uid' in request.resource.data) || request.resource.data.uid == request.auth.uid)
+        && (!('ts' in request.resource.data) || (request.resource.data.ts is string && request.resource.data.ts.size() <= 40))
+        && (!('provider' in request.resource.data) || (request.resource.data.provider is string && request.resource.data.provider.size() <= 100))
+        && (!('err' in request.resource.data) || (request.resource.data.err is string && request.resource.data.err.size() <= 2000))
+        && (!('promptChars' in request.resource.data) || request.resource.data.promptChars is number);
       allow read, update, delete: if false;
     }
 
@@ -214,6 +280,34 @@ service cloud.firestore {
     }
 
     match /savedDatabases/{id} {
+      allow read, write: if false;
+    }
+
+    // --- Paiements en ligne (EasyTransact) ---
+    // Intentions de paiement, transactions et réglages du connecteur : lus et
+    // écrits UNIQUEMENT par les fonctions Netlify (easyTransact, webhook,
+    // tâche planifiée, adminAction). Aucun accès direct depuis le navigateur.
+    match /paymentIntents/{ref} {
+      allow read, write: if false;
+    }
+    match /transactions/{id} {
+      allow read, write: if false;
+    }
+
+    // --- « Mes missions » (service humain) ---
+    // Missions, fil de discussion, notifications et liste des analystes : lus et
+    // écrits UNIQUEMENT par la fonction Netlify `missions` (Admin SDK). Ainsi
+    // l'identité de l'analyste et les fichiers ne transitent jamais par le client.
+    match /missions/{id} {
+      allow read, write: if false;
+      match /messages/{mid} {
+        allow read, write: if false;
+      }
+    }
+    match /mission_notifications/{id} {
+      allow read, write: if false;
+    }
+    match /analystes/{id} {
       allow read, write: if false;
     }
 
