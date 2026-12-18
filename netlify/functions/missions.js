@@ -36,6 +36,7 @@ const sec = require('./_security');
 const qc = require('./_qclean');
 const pricing = require('./_pricing');
 const M = require('./_missions');
+const MC = require('./_missionsConfig');
 const CLOUDINARY = require('cloudinary').v2;
 CLOUDINARY.config({ cloud_name: process.env.CLOUDINARY_CLOUD_NAME, api_key: process.env.CLOUDINARY_API_KEY, api_secret: process.env.CLOUDINARY_API_SECRET });
 
@@ -88,6 +89,14 @@ async function isAnalyst(decoded) {
   if (sec.isAdmin(decoded)) return true;
   const s = await db.collection('analystes').doc(decoded.uid).get();
   return s.exists && s.data().active === true;
+}
+
+/** Packs autorisés pour l'analyste (champ optionnel `packs` du document analystes/{uid}). null = tous (admin ou champ absent). */
+async function analystPacks(decoded) {
+  if (sec.isAdmin(decoded)) return null;
+  const s = await db.collection('analystes').doc(decoded.uid).get();
+  const p = s.exists && s.data().packs;
+  return Array.isArray(p) && p.length ? p.map(String) : null;
 }
 
 async function loadMission(id) {
@@ -174,12 +183,25 @@ exports.handler = async (event) => {
     // ═════════════════ ÉTUDIANT ═════════════════
     if (action === 'catalog') {
       const packs = Object.keys(M.PACKS).map((k) => Object.assign({ key: k, label: M.PACKS[k].label, resume: M.PACKS[k].resume, maxVariables: M.PACKS[k].maxVariables, seance: M.PACKS[k].seance }, M.priceFor(k, plan)));
-      return reply(200, { ok: true, plan, packs, charte: M.CHARTE, supplement10: M.SUPPLEMENT_10_VARIABLES });
+      const st = await MC.state(db);
+      const isAdm = sec.isAdmin(decoded);
+      return reply(200, {
+        ok: true, plan, packs, charte: M.CHARTE, supplement10: M.SUPPLEMENT_10_VARIABLES,
+        enabled: st.cfg.enabled, full: st.cfg.enabled && st.full, open: st.open || isAdm,
+        options: { video: st.cfg.memoireVideo, pptx: st.cfg.memoirePptx },
+        isAdmin: isAdm,
+        config: isAdm ? Object.assign({}, st.cfg, { active: st.active }) : undefined,
+      });
     }
 
     if (action === 'create') {
       const pack = String(body.pack || '');
       if (!M.PACKS[pack]) throw fail(400, 'Pack inconnu.');
+      if (!sec.isAdmin(decoded)) {
+        const st = await MC.state(db);
+        if (!st.cfg.enabled) throw fail(403, 'Le service Missions est fermé pour le moment.');
+        if (st.full) throw fail(409, 'Capacité atteinte : l’équipe traite déjà le maximum de missions. Réessayez dans quelques jours.');
+      }
       const quoteVars = cleanVars(body.variables);
       if (!quoteVars.length) throw fail(400, 'Importez ou saisissez vos variables : le prix en dépend.');
       if (!(await sec.rateLimitDurable('miscreate:' + uid, { limit: 8, windowMs: 10 * 60 * 1000 }))) throw fail(429, 'Trop de demandes, réessayez dans quelques minutes.');
@@ -251,9 +273,14 @@ exports.handler = async (event) => {
       }
       // Supplément encore dû = supplément selon les variables finales − supplément déjà payé à la commande.
       const supplementFCFA = Math.max(0, M.supplementFor(m.pack, variables.length) - (m.supplementFCFA || 0));
+      let options = null;
+      if (m.pack === 'memoire' && body.options && typeof body.options === 'object') {
+        const cfg = await MC.getConfig(db);
+        options = { video: body.options.video === true && cfg.memoireVideo, pptx: body.options.pptx === true && cfg.memoirePptx };
+      }
       await ref.update({
         status: 'formulaire_recu', updatedAt: nowIso(), submittedAt: nowIso(),
-        form: { theme, objectifs, hypotheses, fichier, variables, supplementFCFA, charte: { accepted: true, version: M.CHARTE_VERSION, at: nowIso() } },
+        form: { theme, objectifs, hypotheses, fichier, variables, supplementFCFA, options, charte: { accepted: true, version: M.CHARTE_VERSION, at: nowIso() } },
       });
       await db.collection(COLL).doc(id).collection('messages').add({ from: 'system', text: 'Demande envoyée. Une personne de l’équipe va la prendre en charge.', at: nowIso() });
       return reply(200, { ok: true, status: 'formulaire_recu', supplementFCFA });
@@ -339,14 +366,16 @@ exports.handler = async (event) => {
         const statuses = ['formulaire_recu', 'assignee', 'en_cours', 'collecte', 'revision'];
         const s = await db.collection(COLL).where('status', 'in', statuses).limit(150).get();
         const admin_ = sec.isAdmin(decoded);
+        const allowedPacks = await analystPacks(decoded);
         const items = s.docs.map((d) => ({ id: d.id, ...d.data() }))
+          .filter((m) => !allowedPacks || allowedPacks.includes(m.pack))
           .filter((m) => admin_ || !m.analystUid || m.analystUid === uid)
           .sort((a, b) => String(a.submittedAt || a.createdAt).localeCompare(String(b.submittedAt || b.createdAt)))
           .map((m) => ({
             id: m.id, pack: m.pack, packLabel: (M.PACKS[m.pack] || {}).label, status: m.status, statusLabel: M.STATUTS[m.status],
             mine: m.analystUid === uid, taken: !!m.analystUid, theme: m.form && m.form.theme, objectifs: m.form && m.form.objectifs,
             hypotheses: m.form && m.form.hypotheses, variables: (m.form && m.form.variables) || [], hasFile: !!(m.form && m.form.fichier),
-            fileName: m.form && m.form.fichier && m.form.fichier.name, supplementFCFA: (m.form && m.form.supplementFCFA) || 0,
+            fileName: m.form && m.form.fichier && m.form.fichier.name, options: (m.form && m.form.options) || null, supplementFCFA: (m.form && m.form.supplementFCFA) || 0,
             collect: m.collect || null, relanceRequestedAt: m.relanceRequestedAt || null,
             deliverables: (m.deliverables || []).map((x, i) => ({ index: i, name: x.name })),
             submittedAt: m.submittedAt || null, revisionsUsed: m.revisionsUsed || 0,
@@ -357,6 +386,8 @@ exports.handler = async (event) => {
       const { ref, id, m } = await loadMission(body.id);
 
       if (action === 'claim') {
+        const allowedPacks = await analystPacks(decoded);
+        if (allowedPacks && !allowedPacks.includes(m.pack)) throw fail(403, 'Ce pack ne fait pas partie de vos missions.');
         await db.runTransaction(async (t) => {
           const s = await t.get(ref); const x = s.data();
           if (x.analystUid && x.analystUid !== uid) throw fail(409, 'Mission déjà prise en charge.');
@@ -442,12 +473,21 @@ exports.handler = async (event) => {
     }
 
     // ═════════════════ ADMIN ═════════════════
-    if (['setAnalyst', 'listAnalysts', 'close'].includes(action)) {
+    if (['setAnalyst', 'listAnalysts', 'close', 'getConfig', 'setConfig'].includes(action)) {
       if (!sec.isAdmin(decoded)) throw fail(403, 'Accès administrateur requis.');
       if (action === 'setAnalyst') {
         const a = sec.safeId(body.uid, 128); if (!a) throw fail(400, 'Identifiant invalide.');
         await db.collection('analystes').doc(a).set({ active: body.active !== false, updatedAt: nowIso(), updatedBy: uid }, { merge: true });
         return reply(200, { ok: true });
+      }
+      if (action === 'getConfig') {
+        const st = await MC.state(db);
+        return reply(200, { ok: true, config: Object.assign({}, st.cfg, { active: st.active }) });
+      }
+      if (action === 'setConfig') {
+        const cfg = await MC.saveConfig(db, body.config, uid);
+        const active = await MC.activeCount(db);
+        return reply(200, { ok: true, config: Object.assign({}, cfg, { active }) });
       }
       if (action === 'listAnalysts') {
         const s = await db.collection('analystes').limit(100).get();

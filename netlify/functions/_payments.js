@@ -24,6 +24,8 @@ const admin = require('firebase-admin');
 const crypto = require('crypto');
 const pricing = require('./_pricing');
 const missionsLib = require('./_missions');
+const missionsCfg = require('./_missionsConfig');
+const secLib = require('./_security');
 const et = require('./_easytransact');
 
 function getDb() {
@@ -236,6 +238,11 @@ async function buildOrder(db, { uid, userData, input }) {
     if (!ms.exists || ms.data().uid !== uid) throw httpError(404, 'mission_unknown', 'Mission introuvable.');
     const m = ms.data();
     if (m.status !== 'attente_paiement') throw httpError(409, 'mission_state', 'Cette mission est déjà payée ou clôturée.');
+    if (!secLib.adminUids().has(uid)) {
+      const st = await missionsCfg.state(db);
+      if (!st.cfg.enabled) throw httpError(403, 'missions_closed', 'Le service Missions est fermé pour le moment.');
+      if (st.full) throw httpError(409, 'missions_full', 'Capacité atteinte : réessayez dans quelques jours.');
+    }
     const pr = missionsLib.priceFor(m.pack, current, m.nVars);
     if (!pr) throw httpError(400, 'bad_pack', 'Pack inconnu.');
     return {

@@ -10,7 +10,7 @@ import{getFirestore,doc,getDoc}from"https://www.gstatic.com/firebasejs/10.12.0/f
 import{getAuth,GoogleAuthProvider,signInWithCredential,signOut}from"https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 const out=document.getElementById('out');const log=(t,c)=>{const d=document.createElement('div');d.className='r '+c;d.textContent=t;out.appendChild(d)};
 log('Adresse du site : '+location.origin,'in');log('Navigateur : '+navigator.userAgent.substring(0,110),'in');
-const app=initializeApp({apiKey:"AIzaSyCxyCziyjy-Mof-LBPyQHjH6ov7HWtZlD0",authDomain:"noria-statistique.firebaseapp.com",projectId:"noria-statistique",appId:"1:387894862766:web:3cb29cafa6e745cbc0de3f"});
+const app=initializeApp({apiKey:"AIzaSyA3pT5-TNZTiOUz3AeMRUBdblucyp0EWSI",authDomain:"statanalyse-pro.firebaseapp.com",projectId:"statanalyse-pro",appId:"1:548600157788:web:c4a4063ad1dc824e75b899"});
 let ac=null;try{ac=initializeAppCheck(app,{provider:new ReCaptchaV3Provider("6Lf4HIstAAAAAJI9u9RvcbWm5sk_42rwEgpT6ADZ")});const t=await getToken(ac,false);log('1. App Check (reCAPTCHA) : OK','ok')}catch(e){log('1. App Check ECHEC : '+(e.code||e.message)+' -> ajouter ce domaine dans la cle reCAPTCHA','ko')}
 try{const r=await fetch('/.netlify/functions/publishQuestionnaire',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});const j=await r.text();log('2. Serveur : HTTP '+r.status,r.status==403&&/Origine/.test(j)?'ko':'ok')}catch(e){log('2. Serveur injoignable','ko')}
 const db=getFirestore(app),auth=getAuth(app);

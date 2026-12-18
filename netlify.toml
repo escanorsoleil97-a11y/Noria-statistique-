@@ -98,12 +98,12 @@
 # IMPORTANT: these are rewrites (status 200), not 302 redirects.
 [[redirects]]
   from = "/__/auth/*"
-  to = "https://noria-statistique.firebaseapp.com/__/auth/:splat"
+  to = "https://statanalyse-pro.firebaseapp.com/__/auth/:splat"
   status = 200
   force = true
 
 [[redirects]]
   from = "/__/firebase/*"
-  to = "https://noria-statistique.firebaseapp.com/__/firebase/:splat"
+  to = "https://statanalyse-pro.firebaseapp.com/__/firebase/:splat"
   status = 200
   force = true

@@ -1,0 +1,146 @@
+<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex, nofollow, noarchive"><title>Diagnostic complet Noria</title>
+<style>
+body{font-family:system-ui,sans-serif;max-width:680px;margin:0 auto;padding:16px;background:#fff;color:#111}
+h1{font-size:1.2rem;margin:0 0 4px}
+.sub{font-size:.8rem;color:#555;margin-bottom:12px}
+.r{padding:8px 10px;border-radius:8px;margin:6px 0;font-size:.85rem;word-break:break-word;white-space:pre-wrap}
+.ok{background:#dcfce7}.ko{background:#fee2e2}.in{background:#e0f2fe}.wa{background:#fef9c3}
+.v{background:#111;color:#fff;font-weight:700;font-size:.95rem;padding:12px}
+button{padding:10px 14px;border:0;border-radius:8px;background:#2563eb;color:#fff;font-size:.95rem;margin:8px 6px 8px 0}
+button.g{background:#475569}
+#gb{margin:10px 0}
+</style>
+<script src="https://accounts.google.com/gsi/client" async defer></script></head><body>
+<h1>Diagnostic complet de connexion</h1>
+<div class="sub">Les étapes 1 à 4 se lancent seules. Appuyez ensuite sur le bouton Google pour les étapes 5 à 8.</div>
+<div id="out"></div>
+<div id="gb"></div>
+<button id="copy" class="g">Copier le rapport</button>
+<script type="module">
+import{initializeApp}from"https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+import{initializeAppCheck,ReCaptchaV3Provider,getToken}from"https://www.gstatic.com/firebasejs/10.12.0/firebase-app-check.js";
+import{getFirestore,doc,getDoc}from"https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+import{getAuth,GoogleAuthProvider,signInWithCredential}from"https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
+
+const out=document.getElementById('out');
+const lines=[];
+const causes=[];
+const log=(t,c)=>{lines.push(t);const d=document.createElement('div');d.className='r '+c;d.textContent=t;out.appendChild(d)};
+const cause=t=>{if(!causes.includes(t))causes.push(t)};
+const verdict=()=>{
+  const old=document.getElementById('verdict');if(old)old.remove();
+  const d=document.createElement('div');d.id='verdict';d.className='r v';
+  d.textContent=causes.length?('CAUSE(S) IDENTIFIEE(S) :\n- '+causes.join('\n- ')):'Aucune cause trouvee pour le moment. Appuyez sur le bouton Google pour finir le test.';
+  out.appendChild(d);
+};
+document.getElementById('copy').onclick=async()=>{
+  const txt=lines.join('\n')+'\n\n'+(causes.length?'CAUSES:\n- '+causes.join('\n- '):'');
+  try{await navigator.clipboard.writeText(txt);alert('Rapport copie.')}catch(e){prompt('Copiez ce rapport :',txt)}
+};
+
+const CLIENT_ID="548600157788-dhr6bec6r76togqp1bkcflmdve9pjcqf.apps.googleusercontent.com";
+const RECAPTCHA="6Lf4HIstAAAAAJI9u9RvcbWm5sk_42rwEgpT6ADZ";
+
+log('Adresse du site : '+location.origin,'in');
+log('Navigateur : '+navigator.userAgent.substring(0,120),'in');
+log('Heure appareil : '+new Date().toISOString()+' (une heure fausse casse les jetons)','in');
+
+const app=initializeApp({apiKey:"AIzaSyA3pT5-TNZTiOUz3AeMRUBdblucyp0EWSI",authDomain:"statanalyse-pro.firebaseapp.com",projectId:"statanalyse-pro",appId:"1:548600157788:web:c4a4063ad1dc824e75b899"});
+const db=getFirestore(app),auth=getAuth(app);
+
+// 1. App Check
+let ac=null,acToken=null;
+try{
+  ac=initializeAppCheck(app,{provider:new ReCaptchaV3Provider(RECAPTCHA)});
+  const t=await getToken(ac,false);
+  acToken=t&&t.token;
+  log('1. App Check (reCAPTCHA) : OK','ok');
+}catch(e){
+  const code=e.code||e.message||String(e);
+  log('1. App Check ECHEC : '+code,'ko');
+  if(/throttled/i.test(code))cause('App Check : domaine '+location.hostname+' absent de la cle reCAPTCHA v3 (ou blocage temporaire apres echecs repetes : attendre 30 min apres correction).');
+  else if(/recaptcha-error|fetch-status-error|initial-throttle/i.test(code))cause('App Check : reCAPTCHA refuse ou n\'est pas joignable depuis '+location.hostname+' (verifier domaines de la cle + cle secrete enregistree dans Firebase > App Check).');
+  else cause('App Check : '+code);
+}
+
+// 2. Serveur sans aucun en-tete
+async function post(path,headers,body){
+  try{
+    const r=await fetch(path,{method:'POST',headers:Object.assign({'Content-Type':'application/json'},headers||{}),body:JSON.stringify(body||{})});
+    const t=await r.text();let j=null;try{j=JSON.parse(t)}catch(_){}
+    return{status:r.status,msg:(j&&(j.error||j.message))||t.substring(0,160)};
+  }catch(e){return{status:0,msg:String(e.message||e)}}
+}
+const s2=await post('/.netlify/functions/myQuestionnaires',{}, {action:'list'});
+log('2. Serveur sans jeton : HTTP '+s2.status+' - '+s2.msg,s2.status===0?'ko':'in');
+if(s2.status===0)cause('Serveur injoignable : les fonctions Netlify ne repondent pas depuis '+location.origin+' (site Cloudflare sans proxy vers Netlify ? utiliser le site Netlify).');
+if(s2.status===404)cause('Fonctions Netlify absentes sur '+location.origin+' (404). Sur Cloudflare Pages, les fonctions Netlify ne sont pas disponibles : utilisez le site Netlify.');
+if(s2.status===403&&/Origine/i.test(s2.msg))cause('Serveur : origine '+location.origin+' refusee. Ajouter ce domaine dans SITE_ORIGIN (variables Netlify).');
+if(s2.status===503)cause('Serveur : FIREBASE_SERVICE_ACCOUNT absent ou invalide dans les variables Netlify.');
+
+// 3. Serveur avec jeton App Check seul
+if(acToken){
+  const s3=await post('/.netlify/functions/useAICredit',{'X-Firebase-AppCheck':acToken},{});
+  log('3. Serveur avec App Check : HTTP '+s3.status+' - '+s3.msg,(s3.status===401&&/App Check/i.test(s3.msg))?'ko':'in');
+  if(s3.status===401&&/Jeton App Check invalide/i.test(s3.msg))cause('Serveur : jeton App Check recu mais invalide. La cle SECRETE reCAPTCHA n\'est pas (ou mal) enregistree dans Firebase > App Check > Apps, ou le projet Firebase du serveur est different.');
+}else{
+  log('3. Serveur avec App Check : ignore (aucun jeton obtenu a l\'etape 1)','wa');
+}
+
+// 4. Script Google
+log('4. Script Google (GSI) : '+(window.google&&window.google.accounts?'charge':'en attente...'),window.google&&window.google.accounts?'ok':'wa');
+verdict();
+
+// Bouton Google
+function initGoogle(n){
+  n=n||0;
+  if(!(window.google&&window.google.accounts&&window.google.accounts.id)){
+    if(n<40){setTimeout(()=>initGoogle(n+1),250);return}
+    log('4. Script Google non charge (reseau bloque ?)','ko');cause('Script Google (accounts.google.com/gsi/client) bloque par le reseau ou le navigateur.');verdict();return;
+  }
+  window.google.accounts.id.initialize({client_id:CLIENT_ID,ux_mode:'popup',callback:async resp=>{
+    log('5. Google a renvoye un jeton : OK','ok');
+    let user=null;
+    try{
+      user=(await signInWithCredential(auth,GoogleAuthProvider.credential(resp.credential))).user;
+      log('6. Connexion Firebase : OK ('+user.email+')','ok');
+    }catch(e){
+      const c=e.code||e.message;
+      log('6. Connexion Firebase ECHEC : '+c,'ko');
+      if(/invalid-credential|invalid-idp-response/i.test(c))cause('Firebase refuse le jeton Google : le client ID '+CLIENT_ID.substring(0,15)+'... n\'est pas autorise dans Firebase > Authentication > Sign-in method > Google (liste des client IDs externes), ou n\'appartient pas au meme projet.');
+      else if(/unauthorized-domain/i.test(c))cause('Firebase : domaine '+location.hostname+' absent de Authentication > Settings > Authorized domains.');
+      else if(/operation-not-allowed/i.test(c))cause('Firebase : fournisseur Google non active (Authentication > Sign-in method).');
+      else if(/network/i.test(c))cause('Reseau : Firebase Auth injoignable.');
+      else if(/api-key|app-not-authorized|requests-from-referer/i.test(c))cause('Cle API Firebase restreinte : ajouter '+location.origin+' dans les restrictions HTTP referrers de la cle (Google Cloud > Credentials).');
+      else cause('Firebase Auth : '+c);
+      verdict();return;
+    }
+    // 7. Firestore
+    try{
+      const s=await getDoc(doc(db,'users',user.uid));
+      log('7. Profil Firestore : '+(s.exists()?'trouve':'absent (sera cree)'),'ok');
+    }catch(e){
+      log('7. Firestore ECHEC : '+(e.code||e.message),'ko');
+      cause('Firestore : '+(e.code||e.message)+' (regles ou App Check applique sur Firestore dans Firebase > App Check > APIs).');
+    }
+    // 8. Serveur avec session + App Check
+    try{
+      const idToken=await user.getIdToken();
+      let tk=null;try{tk=ac?(await getToken(ac,false)).token:null}catch(_){}
+      const h={Authorization:'Bearer '+idToken};if(tk)h['X-Firebase-AppCheck']=tk;
+      const s8=await post('/.netlify/functions/myQuestionnaires',h,{action:'list',limit:1});
+      log('8. Serveur avec session'+(tk?' + App Check':' SANS App Check')+' : HTTP '+s8.status+' - '+s8.msg,s8.status===200?'ok':'ko');
+      if(s8.status===401&&/App Check/i.test(s8.msg))cause('Serveur : App Check exige mais jeton absent/invalide (voir etape 1).');
+      else if(s8.status===401)cause('Serveur : session refusee ('+s8.msg+'). Le serveur Netlify utilise peut-etre un autre projet Firebase (verifier FIREBASE_SERVICE_ACCOUNT : project_id doit etre statanalyse-pro).');
+      else if(s8.status===503)cause('Serveur : FIREBASE_SERVICE_ACCOUNT absent ou invalide.');
+      else if(s8.status>=500)cause('Serveur : erreur interne '+s8.status+' - '+s8.msg);
+    }catch(e){log('8. Erreur : '+e.message,'ko')}
+    if(!causes.length)log('TOUT EST OK : la connexion fonctionne sur ce domaine.','ok');
+    verdict();
+  }});
+  window.google.accounts.id.renderButton(document.getElementById('gb'),{theme:'filled_white',size:'large',text:'continue_with'});
+  log('Appuyez sur le bouton Google ci-dessous pour les etapes 5 a 8.','in');
+  verdict();
+}
+initGoogle();
+</script></body></html>

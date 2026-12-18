@@ -788,12 +788,12 @@ function buildDashboard(stats, users, uid, alerts, token) {
         __adminAuthPromise = import('https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js')
           .then(async ({ initializeApp, getApps }) => {
             const cfg = {
-              apiKey: 'AIzaSyCxyCziyjy-Mof-LBPyQHjH6ov7HWtZlD0',
-              authDomain: 'noria-statistique.firebaseapp.com',
-              projectId: 'noria-statistique',
-              storageBucket: 'noria-statistique.firebasestorage.app',
-              messagingSenderId: '387894862766',
-              appId: '1:387894862766:web:3cb29cafa6e745cbc0de3f'
+              apiKey: 'AIzaSyA3pT5-TNZTiOUz3AeMRUBdblucyp0EWSI',
+              authDomain: 'statanalyse-pro.firebaseapp.com',
+              projectId: 'statanalyse-pro',
+              storageBucket: 'statanalyse-pro.firebasestorage.app',
+              messagingSenderId: '548600157788',
+              appId: '1:548600157788:web:c4a4063ad1dc824e75b899'
             };
             const app = getApps().length ? getApps()[0] : initializeApp(cfg);
             const authMod = await import('https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js');
