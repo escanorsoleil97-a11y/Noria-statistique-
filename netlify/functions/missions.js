@@ -166,6 +166,11 @@ function privateUrl(file) {
   return CLOUDINARY.url(file.publicId, { resource_type: file.resourceType || 'raw', type: 'authenticated', sign_url: true, secure: true, attachment: true, expires_at: Math.floor(Date.now() / 1000) + 600, format: file.format || undefined });
 }
 // Le fichier envoyé doit se trouver dans le dossier attendu (empêche de pointer vers le fichier d'un autre).
+// Alias stable et anonyme d'un étudiant pour l'espace équipe (aucune identité, aucun e-mail).
+function studentAlias(uid) { return 'Étudiant ' + require('crypto').createHash('sha256').update(String(uid || '')).digest('hex').slice(0, 4).toUpperCase(); }
+const CHAT_EXT = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'csv', 'ppt', 'pptx', 'txt', 'png', 'jpg', 'jpeg'];
+const DONE_STATUSES = ['livree', 'cloturee'];
+const ACTIVE_STATUSES = ['formulaire_recu', 'assignee', 'en_cours', 'collecte', 'revision'];
 function fileInFolder(publicId, folder) { return typeof publicId === 'string' && publicId.startsWith(folder + '/') && /^[A-Za-z0-9_\-\/]+$/.test(publicId); }
 
 exports.handler = async (event) => {
@@ -200,6 +205,7 @@ exports.handler = async (event) => {
         enabled: st.cfg.enabled, coachVisible: st.cfg.coachVisible, full: st.cfg.enabled && st.full, open: st.open || isAdm,
         options: { video: st.cfg.memoireVideo, pptx: st.cfg.memoirePptx },
         isAdmin: isAdm,
+        isAnalyst: isAdm || (await isAnalyst(decoded)),
         config: isAdm ? Object.assign({}, st.cfg, { active: st.active }) : undefined,
       });
     }
@@ -296,21 +302,48 @@ exports.handler = async (event) => {
       return reply(200, { ok: true, status: 'formulaire_recu', supplementFCFA });
     }
 
-    if (action === 'messages' || action === 'postMessage') {
+    if (action === 'messages' || action === 'postMessage' || action === 'signMessageFile' || action === 'downloadMessageFile') {
       const { ref, id, m } = await loadMission(body.id);
       const role = await roleOn(decoded, m);
       if (!role) throw fail(403, 'Accès refusé.');
+      const threadOpen = !['attente_paiement', 'payee', 'cloturee'].includes(m.status);
       if (action === 'messages') {
         const s = await ref.collection('messages').limit(400).get();
-        const items = s.docs.sort((x, y) => String(x.data().at).localeCompare(String(y.data().at))).map((d) => { const x = d.data(); return { id: d.id, from: x.from, text: x.text, at: x.at }; });
-        return reply(200, { ok: true, items, me: role });
+        const items = s.docs.sort((x, y) => String(x.data().at).localeCompare(String(y.data().at))).map((d) => {
+          const x = d.data();
+          return { id: d.id, from: x.from, text: x.text, at: x.at, file: x.file ? { name: x.file.name, bytes: x.file.bytes || 0 } : undefined };
+        });
+        return reply(200, { ok: true, items, me: role, open: threadOpen, status: m.status, statusLabel: M.STATUTS[m.status] || m.status });
       }
-      if (['attente_paiement', 'payee', 'cloturee'].includes(m.status)) throw fail(409, 'Le fil de discussion n’est pas ouvert pour cette mission.');
+      if (action === 'downloadMessageFile') {
+        const mid = sec.safeId(body.messageId, 60);
+        if (!mid) throw fail(400, 'Message invalide.');
+        const ms = await ref.collection('messages').doc(mid).get();
+        const f = ms.exists && ms.data().file;
+        if (!f || !fileInFolder(f.publicId, 'missionsChat/' + id)) throw fail(404, 'Fichier introuvable.');
+        return reply(200, { ok: true, url: privateUrl(f), name: f.name });
+      }
+      if (!threadOpen) throw fail(409, 'Le fil de discussion n’est pas ouvert pour cette mission.');
+      if (action === 'signMessageFile') {
+        if (!(await sec.rateLimitDurable('msgfile:' + uid, { limit: 10, windowMs: 10 * 60 * 1000 }))) throw fail(429, 'Trop d’envois de fichiers, patientez.');
+        return reply(200, { ok: true, ...signedUpload('missionsChat/' + id, 'c_' + Date.now() + '_' + require('crypto').randomBytes(3).toString('hex')) });
+      }
       const text = clip(body.text, 2000);
-      if (!text) throw fail(400, 'Message vide.');
-      if (M.looksLikeContactOrMoney(text)) throw fail(400, 'Rappel de la charte : pas de numéro, d’e-mail, de messagerie externe ni d’argent dans le fil. Tout passe par Noria.', 'charte');
+      let file = null;
+      if (body.file && typeof body.file === 'object') {
+        const fp = String(body.file.publicId || '');
+        if (!fileInFolder(fp, 'missionsChat/' + id)) throw fail(400, 'Fichier invalide.');
+        const fname = clip(body.file.name, 160);
+        const fext = String(fname.split('.').pop() || '').toLowerCase();
+        if (!fname || !CHAT_EXT.includes(fext)) throw fail(400, 'Format de fichier non autorisé (PDF, Word, Excel, CSV, PowerPoint, texte, image).');
+        const fbytes = Number(body.file.bytes) || 0;
+        if (fbytes > MAX_FILE) throw fail(400, 'Fichier limité à 15 Mo.');
+        file = { name: fname, publicId: fp, resourceType: 'raw', format: fext, bytes: fbytes };
+      }
+      if (!text && !file) throw fail(400, 'Message vide.');
+      if (text && M.looksLikeContactOrMoney(text)) throw fail(400, 'Rappel de la charte : pas de numéro, d’e-mail, de messagerie externe ni d’argent dans le fil. Tout passe par Noria.', 'charte');
       if (!(await sec.rateLimitDurable('msg:' + uid, { limit: 20, windowMs: 60000 }))) throw fail(429, 'Trop de messages, patientez.');
-      await ref.collection('messages').add({ from: role === 'owner' ? 'student' : 'analyst', uid, text, at: nowIso() });
+      await ref.collection('messages').add(Object.assign({ from: role === 'owner' ? 'student' : 'analyst', uid, text, at: nowIso() }, file ? { file } : {}));
       await ref.update({ lastMessageAt: nowIso(), lastMessageFrom: role });
       if (role === 'owner') { if (m.analystUid) await notify(m.analystUid, id, 'Nouveau message d’un étudiant sur une mission.'); }
       else await notify(m.uid, id, 'Nouveau message de l’équipe sur votre mission « ' + clip(m.form && m.form.theme, 60) + ' ».');
@@ -373,13 +406,14 @@ exports.handler = async (event) => {
       if (!(await isAnalyst(decoded))) throw fail(403, 'Accès réservé à l’équipe Noria.');
 
       if (action === 'queue') {
-        const statuses = ['formulaire_recu', 'assignee', 'en_cours', 'collecte', 'revision'];
-        const s = await db.collection(COLL).where('status', 'in', statuses).limit(150).get();
+        const scope = ['actifs', 'termines', 'tous'].includes(body.scope) ? body.scope : 'actifs';
+        const statuses = scope === 'actifs' ? ACTIVE_STATUSES : scope === 'termines' ? DONE_STATUSES : ACTIVE_STATUSES.concat(DONE_STATUSES);
+        const s = await db.collection(COLL).where('status', 'in', statuses).limit(200).get();
         const admin_ = sec.isAdmin(decoded);
         const allowedPacks = await analystPacks(decoded);
         const items = s.docs.map((d) => ({ id: d.id, ...d.data() }))
           .filter((m) => !allowedPacks || allowedPacks.includes(m.pack))
-          .filter((m) => admin_ || !m.analystUid || m.analystUid === uid)
+          .filter((m) => admin_ || (DONE_STATUSES.includes(m.status) ? m.analystUid === uid : (!m.analystUid || m.analystUid === uid)))
           .sort((a, b) => String(a.submittedAt || a.createdAt).localeCompare(String(b.submittedAt || b.createdAt)))
           .map((m) => ({
             id: m.id, pack: m.pack, packLabel: (M.PACKS[m.pack] || {}).label, status: m.status, statusLabel: M.STATUTS[m.status],
@@ -389,6 +423,9 @@ exports.handler = async (event) => {
             collect: m.collect || null, relanceRequestedAt: m.relanceRequestedAt || null,
             deliverables: (m.deliverables || []).map((x, i) => ({ index: i, name: x.name })),
             submittedAt: m.submittedAt || null, revisionsUsed: m.revisionsUsed || 0,
+            student: studentAlias(m.uid), finished: DONE_STATUSES.includes(m.status),
+            lastMessageAt: m.lastMessageAt || null, lastMessageFrom: m.lastMessageFrom || null,
+            awaitingReply: m.lastMessageFrom === 'owner', threadOpen: m.status !== 'cloturee',
           }));
         return reply(200, { ok: true, items });
       }
@@ -486,11 +523,17 @@ exports.handler = async (event) => {
     if (['setAnalyst', 'listAnalysts', 'listAll', 'close', 'getConfig', 'setConfig'].includes(action)) {
       if (!sec.isAdmin(decoded)) throw fail(403, 'Accès administrateur requis.');
       if (action === 'setAnalyst') {
-        const a = sec.safeId(body.uid, 128); if (!a) throw fail(400, 'Identifiant invalide.');
+        let a = sec.safeId(body.uid, 128);
+        if (!a && body.email) {
+          const em = String(body.email).trim().toLowerCase().slice(0, 200);
+          try { a = (await admin.auth().getUserByEmail(em)).uid; }
+          catch (x) { throw fail(404, 'Aucun compte Noria avec cet e-mail : la personne doit d’abord créer son compte.'); }
+        }
+        if (!a) throw fail(400, 'Identifiant ou e-mail requis.');
         const upd = { active: body.active !== false, updatedAt: nowIso(), updatedBy: uid };
         if (Array.isArray(body.packs)) upd.packs = body.packs.map(String).filter((k) => M.PACKS[k]);
         await db.collection('analystes').doc(a).set(upd, { merge: true });
-        return reply(200, { ok: true });
+        return reply(200, { ok: true, uid: a, active: upd.active });
       }
       if (action === 'getConfig') {
         const st = await MC.state(db);

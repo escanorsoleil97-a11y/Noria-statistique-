@@ -8974,7 +8974,7 @@ Réponds en sections courtes: (1) reformulation du problème, (2) variable dépe
 </script>
 <script id="app-version-manager">
 (function(){
-  var APP_VERSION="2026.12.17.1230";window.APP_VERSION=APP_VERSION;
+  var APP_VERSION="2026.12.18.1906";window.APP_VERSION=APP_VERSION;
   var KEY="noria_upd_try",checking=false,bar=null;
   try{var u0=new URL(location.href);if(u0.searchParams.has("_v")){u0.searchParams.delete("_v");history.replaceState(null,"",u0.pathname+u0.search+u0.hash)}}catch(e){}
   function toast(msg){var t=document.createElement("div");t.textContent=msg;t.style.cssText="position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom,0px) + 56px);background:#0f172a;color:#fff;padding:9px 16px;border-radius:10px;font:13px/1.3 system-ui,sans-serif;z-index:100001;box-shadow:0 4px 18px rgba(0,0,0,.35);max-width:88vw;text-align:center";document.body.appendChild(t);setTimeout(function(){t.remove()},3500)}
@@ -9362,7 +9362,7 @@ Réponds en sections courtes: (1) reformulation du problème, (2) variable dépe
   var $=function(id){return document.getElementById(id)};
   function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
   function fmt(n){return Number(n||0).toLocaleString('fr-FR')}
-  var CATALOG=null, STATE={items:[],notifs:[],unread:0}, TEAM=false;
+  var CATALOG=null, STATE={items:[],notifs:[],unread:0}, TEAM=false, TEAM_SCOPE='actifs', TEAM_OPEN={};
   async function call(fn,action,payload){
     var u=window.auth&&window.auth.currentUser; if(!u) throw new Error('Connexion requise');
     var token=await u.getIdToken();
@@ -9384,7 +9384,7 @@ Réponds en sections courtes: (1) reformulation du problème, (2) variable dépe
       if(window.noriaApplyVis) window.noriaApplyVis(CATALOG);
       var d=await api('mine'); STATE=d;
       renderCatalog(); renderList(); renderNotifs();
-      try{await api('queue');TEAM=true}catch(e){TEAM=false}
+      try{await api('queue');TEAM=true}catch(e){TEAM=!!(CATALOG&&(CATALOG.isAnalyst||CATALOG.isAdmin))}
       var t=$('mis-team'); if(t) t.style.display=TEAM?'block':'none';
       if(TEAM) chargerEquipe(); renderAdminCfg();
       if(/[?&]missions=1/.test(location.search)&&history.replaceState){history.replaceState(null,'',location.pathname)}
@@ -9579,17 +9579,44 @@ Réponds en sections courtes: (1) reformulation du problème, (2) variable dépe
   /* ───── Livrables, révision, fil ───── */
   window.missionsDownload=async function(id,index,btn){msg('');if(btn)btn.disabled=true;try{var d=await api('download',{id:id,index:index});window.open(d.url,'_blank','noopener')}catch(e){msg(e.message)}finally{if(btn)btn.disabled=false}};
   window.missionsRevision=async function(id){msg('');try{await api('requestRevision',{id:id,note:($('mis-rev-'+id)||{}).value});msg('Révision demandée.',true);chargerMissions()}catch(e){msg(e.message)}};
+  function tmsg(id,t,ok){var e=$('mis-terr-'+id);if(e){e.textContent=t||'';e.style.color=ok?'#34d399':'#f87171'}else msg(t,ok)}
+  var CHAT_OK=['pdf','doc','docx','xls','xlsx','csv','ppt','pptx','txt','png','jpg','jpeg'];
   window.missionsThread=async function(id,team){
     var box=$('mis-thread-'+id); if(!box) return;
     try{
       var d=await api('messages',{id:id});
-      box.innerHTML='<div style="max-height:240px;overflow:auto;margin:8px 0;font-size:.78rem">'+d.items.map(function(x){var mine=(x.from==='student'&&d.me==='owner')||(x.from==='analyst'&&d.me==='analyst');return '<div style="margin:4px 0;text-align:'+(x.from==='system'?'center':mine?'right':'left')+'"><span style="display:inline-block;max-width:85%;padding:5px 9px;border-radius:10px;background:'+(x.from==='system'?'transparent':mine?'#22d3ee':'var(--surface)')+';color:'+(mine?'#000':'var(--text)')+'">'+esc(x.text)+'</span><div style="font-size:.62rem;color:var(--muted)">'+esc((x.at||'').slice(0,16).replace('T',' '))+(x.from==='analyst'&&d.me==='owner'?' · Équipe Noria':'')+'</div></div>'}).join('')+'</div>'
-       +'<div style="display:flex;gap:6px"><input id="mis-in-'+id+'" placeholder="Votre message (pas de numéro, d’e-mail ni d’argent)" style="flex:1;padding:7px;border-radius:8px;border:1px solid var(--border);background:var(--surface);color:var(--text);font-size:.78rem" onkeydown="if(event.key===\'Enter\')missionsPost(\''+id+'\')"><button class="btn btn-primary btn-sm" onclick="missionsPost(\''+id+'\')">Envoyer</button></div>';
-    }catch(e){msg(e.message)}
+      var list=d.items.map(function(x){
+        var mine=(x.from==='student'&&d.me==='owner')||(x.from==='analyst'&&d.me==='analyst');
+        var file=x.file?'<div style="margin-top:3px"><a href="#" onclick="missionsMsgFile(\''+id+'\',\''+x.id+'\');return false" style="color:inherit;text-decoration:underline;font-weight:700">📎 '+esc(x.file.name)+'</a></div>':'';
+        return '<div style="margin:4px 0;text-align:'+(x.from==='system'?'center':mine?'right':'left')+'"><span style="display:inline-block;max-width:85%;padding:5px 9px;border-radius:10px;text-align:left;background:'+(x.from==='system'?'transparent':mine?'#22d3ee':'var(--surface)')+';color:'+(mine?'#000':'var(--text)')+'">'+esc(x.text||'')+file+'</span><div style="font-size:.62rem;color:var(--muted)">'+esc((x.at||'').slice(0,16).replace('T',' '))+(x.from==='analyst'&&d.me==='owner'?' · Équipe Noria':x.from==='student'&&d.me==='analyst'?' · Étudiant':'')+'</div></div>';
+      }).join('');
+      var head='<div style="display:flex;justify-content:space-between;align-items:center;font-size:.72rem;color:var(--muted);margin-top:8px"><span>Statut : <b style="color:'+(d.status==='cloturee'||d.status==='livree'?'#ef4444':'var(--text)')+'">'+esc(d.statusLabel||'')+'</b></span><button class="btn btn-sm btn-secondary" onclick="missionsThread(\''+id+'\')">↻ Actualiser</button></div>';
+      var foot=d.open
+        ?'<div style="display:flex;gap:6px;align-items:center"><label class="btn btn-sm btn-secondary" style="cursor:pointer;margin:0" title="Joindre un fichier (PDF, Word, Excel, CSV, PowerPoint, image — 15 Mo max)">📎<input type="file" id="mis-file-'+id+'" accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.ppt,.pptx,.txt,.png,.jpg,.jpeg" style="display:none" onchange="missionsAttach(\''+id+'\',this)"></label>'
+          +'<input id="mis-in-'+id+'" placeholder="Votre message (pas de numéro, d’e-mail ni d’argent)" style="flex:1;padding:7px;border-radius:8px;border:1px solid var(--border);background:var(--surface);color:var(--text);font-size:.78rem" onkeydown="if(event.key===\'Enter\')missionsPost(\''+id+'\')"><button class="btn btn-primary btn-sm" onclick="missionsPost(\''+id+'\')">Envoyer</button></div>'
+        :'<div style="font-size:.74rem;color:var(--muted)">Ce fil est fermé (mission clôturée ou pas encore ouverte) : lecture seule.</div>';
+      box.innerHTML=head+'<div id="mis-msgs-'+id+'" style="max-height:260px;overflow:auto;margin:6px 0;font-size:.78rem">'+(list||'<div style="font-size:.74rem;color:var(--muted)">Aucun message pour le moment.</div>')+'</div>'+foot+'<div id="mis-terr-'+id+'" style="font-size:.74rem;margin-top:4px"></div>';
+      var sc=$('mis-msgs-'+id); if(sc) sc.scrollTop=sc.scrollHeight;
+    }catch(e){tmsg(id,e.message)}
   };
   window.missionsPost=async function(id){
-    var i=$('mis-in-'+id); if(!i||!i.value.trim()) return; msg('');
-    try{await api('postMessage',{id:id,text:i.value});await missionsThread(id)}catch(e){msg(e.message)}
+    var i=$('mis-in-'+id); if(!i||!i.value.trim()) return; tmsg(id,'');
+    try{await api('postMessage',{id:id,text:i.value});await missionsThread(id)}catch(e){tmsg(id,e.message)}
+  };
+  window.missionsAttach=async function(id,input){
+    var f=input.files&&input.files[0]; if(!f) return; tmsg(id,'Envoi du fichier…',true);
+    try{
+      var ext=String(f.name.split('.').pop()||'').toLowerCase();
+      if(CHAT_OK.indexOf(ext)<0) throw new Error('Format non autorisé (PDF, Word, Excel, CSV, PowerPoint, texte, image).');
+      if(f.size>15*1024*1024) throw new Error('Fichier limité à 15 Mo.');
+      var sign=await api('signMessageFile',{id:id}), up=await uploadFile(f,sign);
+      var i=$('mis-in-'+id), cap=i?i.value.trim():'';
+      await api('postMessage',{id:id,text:cap,file:{name:f.name,publicId:up.public_id,bytes:up.bytes}});
+      await missionsThread(id);
+    }catch(e){tmsg(id,e.message)}finally{input.value=''}
+  };
+  window.missionsMsgFile=async function(id,mid){
+    try{var d=await api('downloadMessageFile',{id:id,messageId:mid});window.open(d.url,'_blank','noopener')}catch(e){tmsg(id,e.message)}
   };
 
   /* ───── Espace équipe (analystes / admin) ───── */
@@ -9605,8 +9632,33 @@ Réponds en sections courtes: (1) reformulation du problème, (2) variable dépe
      +'<div style="font-weight:700;margin:8px 0 4px">Pack Mémoire : options offertes, facultatives pour l’étudiant</div>'
      +'<label style="'+lab+'"><input type="checkbox" id="mcfg-video"'+(c.memoireVideo?' checked':'')+'> 🎬 Afficher « Vidéo offerte »</label>'
      +'<label style="'+lab+'"><input type="checkbox" id="mcfg-pptx"'+(c.memoirePptx?' checked':'')+'> 📊 Afficher « PowerPoint offert »</label>'
-     +'<button class="btn btn-sm btn-primary" onclick="missionsSaveCfg(this)">Enregistrer</button> <span id="mcfg-msg" style="margin-left:6px"></span></div>';
+     +'<button class="btn btn-sm btn-primary" onclick="missionsSaveCfg(this)">Enregistrer</button> <span id="mcfg-msg" style="margin-left:6px"></span>'
+     +'<div style="font-weight:700;margin:12px 0 4px">🧑‍🏫 Analystes (équipe Noria)</div>'
+     +'<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px"><input id="man-email" type="email" placeholder="E-mail du compte Noria de l’analyste" style="flex:1;min-width:200px;padding:6px;border-radius:6px;border:1px solid var(--border);background:var(--surface);color:var(--text);font-size:.78rem"><button class="btn btn-sm btn-primary" onclick="missionsSetAnalyst(true)">Activer</button></div>'
+     +'<div id="man-list" style="font-size:.74rem;color:var(--muted)">Chargement…</div><div id="man-msg" style="font-size:.74rem;margin-top:4px"></div></div>';
+    missionsLoadAnalysts();
   }
+  window.missionsLoadAnalysts=async function(){
+    var b=$('man-list'); if(!b) return;
+    try{
+      var d=await api('listAnalysts');
+      b.innerHTML=d.items.length?d.items.map(function(a){
+        return '<div style="display:flex;gap:8px;align-items:center;margin:3px 0"><span>'+(a.active?'🟢':'⚪')+' '+esc(a.email||a.uid)+'</span>'
+          +'<button class="btn btn-sm btn-secondary" onclick="missionsSetAnalyst('+(a.active?'false':'true')+',\''+esc(a.uid)+'\')">'+(a.active?'Retirer':'Réactiver')+'</button></div>';
+      }).join(''):'Aucun analyste. Les comptes admin servent déjà d’analystes.';
+    }catch(e){b.textContent=e.message}
+  };
+  window.missionsSetAnalyst=async function(active,uid){
+    var o=$('man-msg'); if(o){o.textContent='';}
+    try{
+      var em=$('man-email'), body={active:!!active};
+      if(uid) body.uid=uid; else { if(!em||!em.value.trim()) throw new Error('Saisissez l’e-mail du compte.'); body.email=em.value.trim(); }
+      await api('setAnalyst',body);
+      if(em&&!uid) em.value='';
+      if(o){o.textContent='✅ Enregistré';o.style.color='#34d399'}
+      missionsLoadAnalysts();
+    }catch(e){if(o){o.textContent='❌ '+e.message;o.style.color='#f87171'}}
+  };
   window.missionsSaveCfg=async function(btn){
     var out=$('mcfg-msg'); if(btn) btn.disabled=true; if(out){out.textContent='';}
     try{
@@ -9619,9 +9671,18 @@ Réponds en sections courtes: (1) reformulation du problème, (2) variable dépe
   window.chargerEquipe=async function(){
     var box=$('mis-team-list'); if(!box) return;
     try{
-      var d=await api('queue');
-      box.innerHTML=d.items.length?d.items.map(function(m){
-        return '<div class="card" style="margin:0 0 10px;border:1px solid var(--border)"><div style="font-weight:800">'+esc(m.packLabel)+' — '+esc(m.theme||'')+' <span style="font-size:.7rem;color:var(--muted)">('+esc(m.statusLabel)+(m.mine?' · à moi':m.taken?' · prise':' · libre')+')</span></div>'
+      var d=await api('queue',{scope:TEAM_SCOPE});
+      d.items.sort(function(a,b){
+        if(!!a.awaitingReply!==!!b.awaitingReply) return a.awaitingReply?-1:1;
+        return String(b.lastMessageAt||'').localeCompare(String(a.lastMessageAt||''));
+      });
+      var nWait=d.items.filter(function(m){return m.awaitingReply}).length, nDone=d.items.filter(function(m){return m.finished}).length;
+      function chip(k,l){var on=TEAM_SCOPE===k;return '<button class="btn btn-sm '+(on?'btn-primary':'btn-secondary')+'" onclick="equipeScope(\''+k+'\')">'+l+'</button> '}
+      var bar='<div style="margin-bottom:10px;font-size:.76rem"><div style="font-weight:800;margin-bottom:6px">💬 Messagerie — choisissez l’étudiant à qui parler</div>'
+        +chip('actifs','En cours')+chip('termines','🔴 Terminées')+chip('tous','Toutes')
+        +'<span style="color:var(--muted);margin-left:6px">'+d.items.length+' mission(s)'+(nWait?' · <b style="color:#fbbf24">'+nWait+' à répondre</b>':'')+(nDone?' · <b style="color:#ef4444">'+nDone+' terminée(s)</b>':'')+'</span></div>';
+      box.innerHTML=bar+(d.items.length?d.items.map(function(m){
+        return '<div class="card" style="margin:0 0 10px;border:1px solid '+(m.finished?'#ef4444':'var(--border)')+';'+(m.finished?'background:rgba(239,68,68,.06);':'')+'"><div style="font-weight:800">👤 '+esc(m.student||'Étudiant')+' · '+esc(m.packLabel)+' — '+esc(m.theme||'')+' <span style="font-size:.7rem;color:'+(m.finished?'#ef4444;font-weight:800':'var(--muted)')+'">('+(m.finished?'🔴 ':'')+esc(m.statusLabel)+(m.mine?' · à moi':m.taken?' · prise':' · libre')+')</span>'+(m.awaitingReply?' <span style="background:#fbbf24;color:#000;border-radius:10px;padding:1px 8px;font-size:.66rem;font-weight:800">à répondre</span>':'')+'</div>'
         +'<div style="font-size:.74rem;color:var(--muted);margin:4px 0">Objectifs : '+esc(m.objectifs||'')+'<br>Hypothèses : '+esc(m.hypotheses||'—')+'<br>'+m.variables.length+' variable(s)'+(m.options&&(m.options.video||m.options.pptx)?' · <b style="color:#34d399">🎁 à livrer : '+(m.options.video?'vidéo ':'')+(m.options.pptx?'PPTX':'')+'</b>':'')+(m.supplementFCFA?' · supplément estimé '+fmt(m.supplementFCFA)+' FCFA':'')+(m.relanceRequestedAt?' · <b style="color:#fbbf24">relance demandée</b>':'')+'</div>'
         +'<details style="font-size:.72rem;margin-bottom:6px"><summary>Variables</summary>'+m.variables.map(function(v){return esc((v.section?v.section+' | ':'')+v.name)}).join('<br>')+'</details>'
         +(m.taken?'':'<button class="btn btn-sm btn-primary" onclick="equipeAct(\'claim\',\''+m.id+'\')">Prendre</button> ')
@@ -9631,9 +9692,16 @@ Réponds en sections courtes: (1) reformulation du problème, (2) variable dépe
           +(m.pack!=='analyse'?'<button class="btn btn-sm btn-secondary" onclick="equipeCollecte(\''+m.id+'\')">Collecte (ID du questionnaire)</button> ':'')
           +'<label class="btn btn-sm btn-secondary" style="cursor:pointer">+ Livrable<input type="file" style="display:none" onchange="equipeDeliverable(\''+m.id+'\',this)"></label> '
           +'<button class="btn btn-sm btn-primary" onclick="equipeAct(\'setStatus\',\''+m.id+'\',{status:\'livree\'})">Livrer ('+m.deliverables.length+')</button> ':'')
-        +'<button class="btn btn-sm btn-secondary" onclick="missionsThread(\''+m.id+'\',true)">💬</button><div id="mis-thread-'+m.id+'"></div></div>';
-      }).join(''):'<div style="font-size:.78rem;color:var(--muted)">Aucune mission dans la file.</div>';
+        +((m.mine||CATALOG&&CATALOG.isAdmin)?'<button class="btn btn-sm btn-secondary" onclick="equipeToggleThread(\''+m.id+'\')">💬 Discuter avec l’étudiant</button>':'<span style="font-size:.72rem;color:var(--muted)">Prenez la mission pour discuter avec l’étudiant.</span>')+'<div id="mis-thread-'+m.id+'"></div></div>';
+      }).join(''):'<div style="font-size:.78rem;color:var(--muted)">Aucune mission '+(TEAM_SCOPE==='termines'?'terminée':'dans cette liste')+'.</div>');
+      Object.keys(TEAM_OPEN).forEach(function(id){ if($('mis-thread-'+id)) missionsThread(id,true); else delete TEAM_OPEN[id]; });
     }catch(e){box.innerHTML='<div style="color:#f87171;font-size:.78rem">'+esc(e.message)+'</div>'}
+  };
+  window.equipeScope=function(k){TEAM_SCOPE=k;TEAM_OPEN={};chargerEquipe()};
+  window.equipeToggleThread=function(id){
+    var b=$('mis-thread-'+id); if(!b) return;
+    if(TEAM_OPEN[id]){delete TEAM_OPEN[id];b.innerHTML='';return}
+    TEAM_OPEN[id]=true; missionsThread(id,true);
   };
   window.equipeAct=async function(a,id,extra){msg('');try{await api(a,Object.assign({id:id},extra||{}));msg('OK',true);chargerEquipe()}catch(e){msg(e.message)}};
   window.equipePublish=async function(id){
@@ -9669,16 +9737,63 @@ Réponds en sections courtes: (1) reformulation du problème, (2) variable dépe
   })();
 })();
 </script>
+<script id="coach-mask">
+(function(){
+  /* Masque les outils du « Coach Étudiant » pour les étudiants quand l'admin décoche
+     « Coach Étudiant visible » ; « Mes missions » reste pleinement accessible.
+     Sans effet pour les admins et quand le Coach est visible. */
+  var hidden=false, saved={};
+  var st=document.createElement('style');
+  st.textContent='body.coach-hidden #etud-choice-view .sa-choice-card:not([data-vis="missions"]){display:none!important}';
+  document.head.appendChild(st);
+  var oe=window.openEtudiantTool;
+  if(typeof oe==='function'){
+    window.openEtudiantTool=function(p){ if(hidden&&p!=='missions') return; return oe.apply(this,arguments); };
+  }
+  var os=window.showTab;
+  if(typeof os==='function'){
+    window.showTab=function(id){
+      var r=os.apply(this,arguments);
+      try{ if(hidden&&id==='etudiant'){ var pt=document.getElementById('pageTitle'); if(pt) pt.innerText='Mes missions'; } }catch(e){}
+      return r;
+    };
+  }
+  window.noriaCoachMask=function(hide,missionsOn){
+    hidden=!!hide;
+    document.body.classList.toggle('coach-hidden',hidden);
+    var h2=document.querySelector('#etud-choice-view h2'), sub=document.querySelector('#etud-choice-view h2 + p');
+    var card=document.querySelector('.ns-tool-card[data-vis="coach"]');
+    if(hidden){
+      if(h2){ if(saved.h2===undefined) saved.h2=h2.textContent; h2.textContent='Mes missions'; }
+      if(sub){ if(saved.sub===undefined) saved.sub=sub.textContent; sub.textContent='Missions réalisées par l’équipe Noria'; }
+      var pt=document.getElementById('pageTitle');
+      if(pt && pt.innerText==='Coach Étudiant') pt.innerText='Mes missions';
+      if(card && missionsOn){
+        if(saved.card===undefined){ saved.card=card.innerHTML; saved.click=card.getAttribute('onclick'); }
+        card.innerHTML='<span class="ns-tool-icon ns-icon-teal">🧑‍🏫</span><span class="ns-tool-text"><b>Mes missions</b><small>Missions réalisées par l’équipe Noria.</small></span><span class="ns-tool-arrow">↗</span>';
+        card.setAttribute('onclick',"enterSpace('etudiant');openEtudiantTool('missions');toggleSidebar(false)");
+        card.style.display='';
+      }
+    } else {
+      if(h2 && saved.h2!==undefined) h2.textContent=saved.h2;
+      if(sub && saved.sub!==undefined) sub.textContent=saved.sub;
+      if(card && saved.card!==undefined){ card.innerHTML=saved.card; card.setAttribute('onclick',saved.click); }
+      saved={};
+    }
+  };
+})();
+</script>
 <script id="missions-visibility">
 (function(){
   function apply(c){
     if(!c) return;
-    var admin=!!c.isAdmin;
+    var admin=!!c.isAdmin||!!c.isAnalyst;
     document.querySelectorAll('[data-vis]').forEach(function(el){
       var k=el.getAttribute('data-vis');
       var on=admin||(k==='coach'?c.coachVisible!==false:!!c.enabled);
       el.style.display=on?'':'none';
     });
+    try{if(window.noriaCoachMask)window.noriaCoachMask(!admin&&c.coachVisible===false,!!c.enabled)}catch(e){console.warn('[coach]',e)}
   }
   window.noriaApplyVis=apply;
   var tries=0, done=false;
