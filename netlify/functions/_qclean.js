@@ -59,6 +59,8 @@ function cleanVariables(input) {
     seen.add(key);
     const type = TYPES.includes(v.type) ? v.type : 'text';
     const out = { name, type, required: v.required !== false, options: [] };
+    const section = String(v.section == null ? '' : v.section).replace(/[<>]/g, '').trim().slice(0, 80);
+    if (section) out.section = section;
     if (CHOICE_TYPES.includes(type)) {
       if (!Array.isArray(v.options)) {
         throw httpError(400, '« ' + name + ' » : les options de réponse doivent être une liste.');

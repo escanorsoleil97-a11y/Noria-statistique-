@@ -236,7 +236,7 @@ async function buildOrder(db, { uid, userData, input }) {
     if (!ms.exists || ms.data().uid !== uid) throw httpError(404, 'mission_unknown', 'Mission introuvable.');
     const m = ms.data();
     if (m.status !== 'attente_paiement') throw httpError(409, 'mission_state', 'Cette mission est déjà payée ou clôturée.');
-    const pr = missionsLib.priceFor(m.pack, current);
+    const pr = missionsLib.priceFor(m.pack, current, m.nVars);
     if (!pr) throw httpError(400, 'bad_pack', 'Pack inconnu.');
     return {
       beneficiaryUid: uid, product, plan: null, nbComptes: null, pack: m.pack, missionId,

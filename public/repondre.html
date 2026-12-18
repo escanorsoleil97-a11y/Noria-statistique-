@@ -137,7 +137,7 @@ const FS_API_KEY = 'AIzaSyCxyCziyjy-Mof-LBPyQHjH6ov7HWtZlD0';
 let QUESTIONNAIRE = null;
 let ATTEMPT = null;
 let ATTEMPT_TIMER = null;
-let PAGE = 0, PAGE_SIZE = 8, SAVE_T = null;
+let PAGE = 0, PAGE_SIZE = 8, SAVE_T = null, PAGES = [], PAGE_OF = [];
 
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const $ = id => document.getElementById(id);
@@ -329,6 +329,7 @@ function renderForm() {
   const introEl = $('formIntro');
   if (introEl) { introEl.textContent = introTxt; introEl.style.display = introTxt ? 'block' : 'none'; }
   PAGE_SIZE = vars.length <= 12 ? Math.max(1, vars.length) : 8;
+  buildPages(vars);
   $('formFields').innerHTML = vars.map((v, i) => buildField(v, i)).join('');
   $('progRow').style.display = vars.length ? 'flex' : 'none';
   const root = $('formFields');
@@ -459,15 +460,39 @@ function clearDraft(reset) {
 }
 
 /* ── Pagination ────────────────────────────────────────── */
-function pageCount() { return Math.max(1, Math.ceil((QUESTIONNAIRE.variables || []).length / PAGE_SIZE)); }
+/* Pages : une section par écran si les questions ont une section, sinon paquets de PAGE_SIZE. */
+function buildPages(vars) {
+  PAGES = []; PAGE_OF = [];
+  const hasSec = vars.some(v => String(v.section || '').trim());
+  if (hasSec) {
+    const map = new Map();
+    vars.forEach((v, i) => {
+      const t = String(v.section || '').trim() || 'Autres questions';
+      if (!map.has(t)) { map.set(t, { title: t, idx: [] }); PAGES.push(map.get(t)); }
+      map.get(t).idx.push(i);
+    });
+  } else {
+    for (let a = 0; a < vars.length; a += PAGE_SIZE) {
+      const idx = []; for (let i = a; i < Math.min(vars.length, a + PAGE_SIZE); i++) idx.push(i);
+      PAGES.push({ title: '', idx });
+    }
+  }
+  if (!PAGES.length) PAGES.push({ title: '', idx: [] });
+  PAGES.forEach((pg, n) => pg.idx.forEach(i => { PAGE_OF[i] = n; }));
+}
+function pageCount() { return Math.max(1, PAGES.length); }
 function showPage(p, silent) {
   PAGE = Math.max(0, Math.min(p, pageCount() - 1));
-  document.querySelectorAll('.q-card').forEach(c => { c.hidden = Math.floor(parseInt(c.dataset.i) / PAGE_SIZE) !== PAGE; });
+  document.querySelectorAll('.q-card').forEach(c => { c.hidden = PAGE_OF[parseInt(c.dataset.i)] !== PAGE; });
   const last = PAGE === pageCount() - 1;
   $('btnPrev').hidden = PAGE === 0;
   $('btnNext').hidden = last;
   $('btnSubmit').hidden = !last;
-  $('pageInd').textContent = pageCount() > 1 ? 'Page ' + (PAGE + 1) + ' sur ' + pageCount() : '';
+  const ttl = (PAGES[PAGE] && PAGES[PAGE].title) || '';
+  $('pageInd').textContent = pageCount() > 1 ? (ttl ? ttl + ' · ' : '') + 'Partie ' + (PAGE + 1) + ' sur ' + pageCount() : '';
+  let sh = document.getElementById('secTitle');
+  if (!sh) { sh = document.createElement('h2'); sh.id = 'secTitle'; sh.style.cssText = 'font-size:1.05rem;margin:4px 0 12px;'; $('formFields').parentNode.insertBefore(sh, $('formFields')); }
+  sh.textContent = ttl; sh.style.display = ttl ? 'block' : 'none';
   $('formError').style.display = 'none';
   if (!silent) window.scrollTo({ top: 0, behavior: 'smooth' });
 }
@@ -478,15 +503,16 @@ function firstEmptyRequired(from, to) {
 }
 function flagError(i) {
   const card = $('qcard_'+i); if (!card) return;
-  showPage(Math.floor(i / PAGE_SIZE), true);
+  showPage(PAGE_OF[i], true);
   card.classList.add('has-error');
   const e = $('formError'); e.style.display = 'block';
   e.textContent = '⚠️ Veuillez répondre aux questions obligatoires (marquées *).';
   card.scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 function goNext() {
-  const bad = firstEmptyRequired(PAGE * PAGE_SIZE, (PAGE + 1) * PAGE_SIZE);
-  if (bad !== -1) return flagError(bad);
+  const vs = QUESTIONNAIRE.variables || [];
+  const bad = (PAGES[PAGE] ? PAGES[PAGE].idx : []).find(i => vs[i].required !== false && !getFieldValue(vs[i], i));
+  if (bad !== undefined) return flagError(bad);
   saveDraft(); showPage(PAGE + 1);
 }
 function goPrev() { showPage(PAGE - 1); }

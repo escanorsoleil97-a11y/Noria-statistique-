@@ -69,3 +69,12 @@ Ouvrir https://noria-statistique.pages.dev/firestore.rules et /netlify/functions
 - **Collecte** : l'analyste publie le questionnaire (comme d'habitude) puis saisit son identifiant (qid) dans « Collecte ».
 - **E-mail de copie (facultatif)** : variables Netlify `RESEND_API_KEY` et `MAIL_FROM`. Sans elles, seules les notifications dans l'application sont envoyées.
 - Fichiers : Cloudinary (type `authenticated`, dossiers `missionsIn/` et `missionsOut/`) ; liens de téléchargement temporaires (10 min).
+
+### Prix selon les variables, sections, création en un clic
+- **Prix automatique** : l'étudiant importe son questionnaire (ou saisit ses variables) avant de commander ; prix = (pack + 3 000 FCFA par tranche de 10 variables au-delà de 20) − remise du forfait. Le serveur recalcule (`_missions.js` : `priceFor`).
+- **Sections** : champ `section` (≤ 80 car.) sur chaque variable (`_qclean.js`). Constructeur : champ « Section » par question + bouton « Sans sections » ; l'IA propose les sections (4e champ), modifiables avant publication. `repondre.html` affiche une section par écran.
+- **Analyste** : bouton « ⚡ Créer le questionnaire » (action `publishFromMission`) : publie au nom de l'étudiant, avec variables, types et sections, et lance la collecte.
+- **Analyse par section** : quand les données viennent d'un questionnaire avec sections (« Charger les réponses »), un panneau « Sections du questionnaire » apparaît dans Statistiques descriptives : par section « un tableau par variable » ou « tableau unique », ou « un seul tableau pour toutes les sections ». Il s'appuie sur le regroupement existant (`window.__statGroups`). L'export Word reprend les sections : tableau fusionné titré par section, ou titre « Section : … » avant les variables.
+- **Word** : l'import détecte les sections d'après les titres (styles Titre/Heading, ou lignes « Section/Partie/Chapitre … »).
+- **Limite** : l'analyse par section ne concerne que les statistiques descriptives ; pour les tableaux croisés, l'utilisateur choisit toujours ses variables (y compris de sections différentes).
+- **Génération IA des variables** : choix « Sections » dans la fenêtre (automatiques 3 à 6 / nombre fixé / aucune). Les sections restent modifiables dans le constructeur avant publication.

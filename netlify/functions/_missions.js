@@ -55,20 +55,21 @@ const CHARTE = Object.freeze([
 
 function round100(n) { return Math.round(n / 100) * 100; }
 
-/** Prix du pack pour un forfait effectif donné. */
-function priceFor(packKey, plan) {
-  const p = PACKS[packKey];
-  if (!p) return null;
-  const pct = REMISE_FORFAIT[plan] || 0;
-  const final = Math.max(0, round100(p.prixFCFA * (1 - pct)));
-  return { base: p.prixFCFA, remisePct: Math.round(pct * 100), prix: final };
-}
-
-/** Supplément indicatif pour un nombre de variables donné. */
+/** Supplément pour un nombre de variables donné (3 000 FCFA par tranche de 10 au-delà de la limite du pack). */
 function supplementFor(packKey, nVars) {
   const p = PACKS[packKey];
   if (!p || !Number.isFinite(nVars) || nVars <= p.maxVariables) return 0;
   return Math.ceil((nVars - p.maxVariables) / 10) * SUPPLEMENT_10_VARIABLES;
+}
+
+/** Prix à payer : (prix du pack + supplément selon les variables) moins la remise du forfait. */
+function priceFor(packKey, plan, nVars) {
+  const p = PACKS[packKey];
+  if (!p) return null;
+  const pct = REMISE_FORFAIT[plan] || 0;
+  const supplement = supplementFor(packKey, Number(nVars) || 0);
+  const final = Math.max(0, round100((p.prixFCFA + supplement) * (1 - pct)));
+  return { base: p.prixFCFA, supplement, remisePct: Math.round(pct * 100), prix: final };
 }
 
 // Échanges interdits dans le fil : numéros de téléphone, moyens de paiement, messageries externes.

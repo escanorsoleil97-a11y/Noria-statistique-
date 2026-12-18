@@ -33,6 +33,7 @@ const admin = require('firebase-admin');
 if (!admin.apps.length) admin.initializeApp({ credential: admin.credential.cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT)) });
 const db = admin.firestore();
 const sec = require('./_security');
+const qc = require('./_qclean');
 const pricing = require('./_pricing');
 const M = require('./_missions');
 const CLOUDINARY = require('cloudinary').v2;
@@ -43,6 +44,20 @@ const MAX_FILE = 15 * 1024 * 1024;
 const IN_EXT = ['docx', 'doc', 'xlsx', 'xls', 'csv', 'pdf'];
 const nowIso = () => new Date().toISOString();
 const clip = (v, n) => String(v == null ? '' : v).replace(/[<>]/g, '').trim().slice(0, n);
+/** Variables envoyées par l'étudiant : nom, section, type, modalités (nettoyés). */
+function cleanVars(raw) {
+  const out = [], seen = new Set();
+  for (const v of (Array.isArray(raw) ? raw : []).slice(0, M.MAX_VARIABLES_FORM)) {
+    const name = clip(v && v.name, 200); if (!name) continue;
+    const k = name.toLowerCase(); if (seen.has(k)) continue; seen.add(k);
+    const o = { name, section: clip(v && v.section, 80) };
+    const t = String(v && v.type || '');
+    if (['text', 'number', 'list', 'radio', 'checkbox', 'date', 'scale'].includes(t)) o.type = t;
+    if (Array.isArray(v && v.options)) o.options = v.options.map((x) => clip(x, 120)).filter(Boolean).slice(0, 30);
+    out.push(o);
+  }
+  return out;
+}
 function fail(status, message, code) { const e = new Error(message); e.status = status; if (code) e.code = code; return e; }
 
 // ── Notifications : dans l'application + copie e-mail (Resend, si configuré) ──
@@ -97,7 +112,7 @@ function studentView(id, m, extra) {
   return Object.assign({
     id, pack: m.pack, packLabel: pack.label || m.pack, resume: pack.resume || '',
     status: m.status, statusLabel: M.STATUTS[m.status] || m.status,
-    prix: m.prix, base: m.base, remisePct: m.remisePct,
+    prix: m.prix, base: m.base, remisePct: m.remisePct, supplementPaid: m.supplementFCFA || 0, nVars: m.nVars || 0, quoteVars: m.status === 'payee' ? (m.quoteVars || []) : undefined,
     createdAt: m.createdAt, paidAt: m.paidAt || null, deliveredAt: m.deliveredAt || null,
     form: m.form ? {
       theme: m.form.theme, objectifs: m.form.objectifs, hypotheses: m.form.hypotheses,
@@ -165,19 +180,24 @@ exports.handler = async (event) => {
     if (action === 'create') {
       const pack = String(body.pack || '');
       if (!M.PACKS[pack]) throw fail(400, 'Pack inconnu.');
+      const quoteVars = cleanVars(body.variables);
+      if (!quoteVars.length) throw fail(400, 'Importez ou saisissez vos variables : le prix en dépend.');
       if (!(await sec.rateLimitDurable('miscreate:' + uid, { limit: 8, windowMs: 10 * 60 * 1000 }))) throw fail(429, 'Trop de demandes, réessayez dans quelques minutes.');
       const open = await db.collection(COLL).where('uid', '==', uid).where('status', '==', 'attente_paiement').limit(10).get();
+      const pr = M.priceFor(pack, plan, quoteVars.length);
       const same = open.docs.find((d) => d.data().pack === pack);
-      if (same) return reply(200, { ok: true, id: same.id, reused: true, prix: same.data().prix });
+      if (same) {
+        await same.ref.update({ plan, base: pr.base, supplementFCFA: pr.supplement, remisePct: pr.remisePct, prix: pr.prix, nVars: quoteVars.length, quoteVars, updatedAt: nowIso() });
+        return reply(200, { ok: true, id: same.id, reused: true, prix: pr.prix, supplementFCFA: pr.supplement });
+      }
       if (open.size >= 3) throw fail(409, 'Vous avez déjà 3 missions en attente de paiement. Payez-en une ou attendez son expiration.');
-      const pr = M.priceFor(pack, plan);
       const ref = db.collection(COLL).doc();
       await ref.set({
-        uid, pack, plan, base: pr.base, remisePct: pr.remisePct, prix: pr.prix,
+        uid, pack, plan, base: pr.base, supplementFCFA: pr.supplement, nVars: quoteVars.length, quoteVars, remisePct: pr.remisePct, prix: pr.prix,
         status: 'attente_paiement', createdAt: nowIso(), updatedAt: nowIso(),
         revisionsUsed: 0, relancesUsed: 0, deliverables: [],
       });
-      return reply(200, { ok: true, id: ref.id, prix: pr.prix });
+      return reply(200, { ok: true, id: ref.id, prix: pr.prix, supplementFCFA: pr.supplement });
     }
 
     if (action === 'mine') {
@@ -218,12 +238,7 @@ exports.handler = async (event) => {
       const raw = Array.isArray(body.variables) ? body.variables : [];
       if (raw.length < 1) throw fail(400, 'La liste des variables est vide : importez votre questionnaire ou saisissez-les.');
       if (raw.length > M.MAX_VARIABLES_FORM) throw fail(400, 'Plus de ' + M.MAX_VARIABLES_FORM + ' variables : contactez l’administration pour un devis.');
-      const seen = new Set(), variables = [];
-      for (const v of raw) {
-        const name = clip(v && v.name, 200); if (!name) continue;
-        const k = name.toLowerCase(); if (seen.has(k)) continue; seen.add(k);
-        variables.push({ name, section: clip(v && v.section, 80) });
-      }
+      const variables = cleanVars(raw);
       if (!variables.length) throw fail(400, 'Aucune variable valide.');
       let fichier = null;
       if (body.fichier && body.fichier.publicId) {
@@ -234,7 +249,8 @@ exports.handler = async (event) => {
         if (Number(f.bytes) > MAX_FILE) throw fail(400, 'Fichier limité à 15 Mo.');
         fichier = { name, publicId: f.publicId, resourceType: 'raw', format: ext, bytes: Number(f.bytes) || 0 };
       }
-      const supplementFCFA = M.supplementFor(m.pack, variables.length);
+      // Supplément encore dû = supplément selon les variables finales − supplément déjà payé à la commande.
+      const supplementFCFA = Math.max(0, M.supplementFor(m.pack, variables.length) - (m.supplementFCFA || 0));
       await ref.update({
         status: 'formulaire_recu', updatedAt: nowIso(), submittedAt: nowIso(),
         form: { theme, objectifs, hypotheses, fichier, variables, supplementFCFA, charte: { accepted: true, version: M.CHARTE_VERSION, at: nowIso() } },
@@ -315,7 +331,7 @@ exports.handler = async (event) => {
     }
 
     // ═════════════════ ANALYSTE / ADMIN ═════════════════
-    const analyst = ['queue', 'claim', 'setStatus', 'signDeliverable', 'addDeliverable', 'downloadInput'].includes(action);
+    const analyst = ['queue', 'claim', 'setStatus', 'signDeliverable', 'addDeliverable', 'downloadInput', 'publishFromMission'].includes(action);
     if (analyst) {
       if (!(await isAnalyst(decoded))) throw fail(403, 'Accès réservé à l’équipe Noria.');
 
@@ -359,6 +375,34 @@ exports.handler = async (event) => {
         return reply(200, { ok: true, url: privateUrl(m.form.fichier), name: m.form.fichier.name });
       }
 
+      if (action === 'publishFromMission') {
+        // Crée et publie le questionnaire à partir de la demande validée par l'étudiant (variables + sections).
+        if (!M.PACKS[m.pack].collecte) throw fail(409, 'Ce pack n’a pas de collecte.');
+        if (!['assignee', 'en_cours', 'revision'].includes(m.status)) throw fail(409, 'Prenez d’abord la mission en charge.');
+        if (m.collect && m.collect.qid) throw fail(409, 'Un questionnaire est déjà lié à cette mission.');
+        const vars = (m.form && m.form.variables) || [];
+        if (!vars.length) throw fail(409, 'Aucune variable dans la demande.');
+        let converted = 0;
+        const list = vars.map((v) => {
+          const o = { name: v.name, type: v.type || 'text', options: v.options || [], required: true, section: v.section || '' };
+          if (['list', 'radio', 'checkbox'].includes(o.type) && o.options.length < 2) { o.type = 'text'; o.options = []; converted++; }
+          return o;
+        });
+        const cleaned = qc.cleanVariables(list);
+        const qid = db.collection('questionnaires').doc().id;
+        const createdAt = nowIso();
+        const title = clip((m.form && m.form.theme) || 'Questionnaire', 200);
+        await db.collection('questionnaires').doc(qid).set({
+          qid, title, variables: cleaned.json, description: '', closedMessage: '', created_at: createdAt,
+          owner_uid: m.uid, settings: { maxAttempts: 0, timeLimitSeconds: 0, isVisible: true, closesAt: '', maxResponses: 0 },
+        });
+        await db.collection('questionnaire_admin').doc(qid).set({ admin_token: require('crypto').randomBytes(15).toString('hex'), owner_uid: m.uid, created_at: createdAt, mission_id: id });
+        const link = '/repondre.html?q=' + qid; // relatif : le client le complète avec le domaine public (Cloudflare ou Netlify)
+        await ref.update({ collect: { qid, link }, status: 'collecte', updatedAt: nowIso() });
+        await notify(m.uid, id, 'Votre questionnaire est publié : la collecte commence. Ouvrez « Mes missions » pour le lien et le QR code.');
+        return reply(200, { ok: true, qid, link, nVariables: cleaned.list.length, sections: [...new Set(cleaned.list.map((v) => v.section).filter(Boolean))].length, convertedToText: converted });
+      }
+
       if (action === 'signDeliverable') {
         return reply(200, { ok: true, ...signedUpload('missionsOut/' + id, 'out_' + Date.now()) });
       }
@@ -384,8 +428,7 @@ exports.handler = async (event) => {
           if (!qid) throw fail(400, 'Identifiant du questionnaire requis.');
           const q = await db.collection('questionnaires').doc(qid).get();
           if (!q.exists) throw fail(404, 'Questionnaire introuvable.');
-          upd.collect = { qid, link: (process.env.URL || '').replace(/\/$/, '') + '/repondre.html?q=' + qid };
-          if (!process.env.URL) upd.collect.link = '/repondre.html?q=' + qid;
+          upd.collect = { qid, link: '/repondre.html?q=' + qid };
         }
         if (st === 'livree') {
           if (!(m.deliverables || []).length) throw fail(409, 'Ajoutez au moins un fichier livrable avant de livrer.');
