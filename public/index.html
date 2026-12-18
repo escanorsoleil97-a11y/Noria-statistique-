@@ -9643,6 +9643,18 @@ Réponds en sections courtes: (1) reformulation du problème, (2) variable dépe
   };
 })();
 </script>
+<script id="missions-autoopen">
+(function(){
+  if(!/[?&]missions=1/.test(location.search)) return;
+  var n=0;
+  (function t(){
+    if(++n>120) return;
+    var ok=window.auth&&window.auth.currentUser&&typeof window.enterSpace==='function'&&typeof window.openEtudiantTool==='function';
+    if(!ok) return setTimeout(t,250);
+    try{window.enterSpace('etudiant');window.openEtudiantTool('missions')}catch(e){console.warn('[missions]',e)}
+  })();
+})();
+</script>
 <script id="acq-source">(function(){try{var p=new URLSearchParams(location.search),s=(p.get("src")||"").toLowerCase().replace(/[^a-z0-9_-]/g,"").slice(0,40);if(s&&!localStorage.getItem("noria_src")){localStorage.setItem("noria_src",s);localStorage.setItem("noria_src_at",(new Date).toISOString())}}catch(e){}})();</script>
 <script id="name-dedupe">
 function noriaUniqueNames(names,reserved){

@@ -11,7 +11,7 @@
 // Proxy Firebase Auth : /__/auth/* et /__/firebase/* sont relayés vers https://<FIREBASE_PROJECT_ID>.firebaseapp.com
 //   (variable Cloudflare optionnelle FIREBASE_PROJECT_ID, défaut noria-statistique). NB : public/_routes.json doit
 //   inclure "/__/auth/*" et "/__/firebase/*" pour que cette fonction soit appelée.
-const DEFAULT_FIREBASE_PROJECT = 'noria-statistique';
+const DEFAULT_FIREBASE_PROJECT = 'statanalyse-pro';
 const DEFAULT_API_ORIGIN = 'https://noria-statistique.netlify.app';
 
 function resolveApiOrigin(env, hostname) {

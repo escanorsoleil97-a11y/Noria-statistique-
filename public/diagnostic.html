@@ -68,7 +68,7 @@ async function post(path,headers,body){
   try{
     const r=await fetch(path,{method:'POST',headers:Object.assign({'Content-Type':'application/json'},headers||{}),body:JSON.stringify(body||{})});
     const t=await r.text();let j=null;try{j=JSON.parse(t)}catch(_){}
-    return{status:r.status,msg:(j&&(j.error||j.message))||t.substring(0,160)};
+    return{status:r.status,json:j,msg:(j&&(j.error||j.message))||t.substring(0,160)};
   }catch(e){return{status:0,msg:String(e.message||e)}}
 }
 const s2=await post('/.netlify/functions/myQuestionnaires',{}, {action:'list'});
@@ -104,6 +104,7 @@ function initGoogle(n){
     try{
       user=(await signInWithCredential(auth,GoogleAuthProvider.credential(resp.credential))).user;
       log('6. Connexion Firebase : OK ('+user.email+')','ok');
+      log('Votre UID : '+user.uid+'  (a copier dans la variable Netlify ADMIN_UIDS pour etre admin)','in');
     }catch(e){
       const c=e.code||e.message;
       log('6. Connexion Firebase ECHEC : '+c,'ko');
@@ -134,6 +135,14 @@ function initGoogle(n){
       else if(s8.status===401)cause('Serveur : session refusee ('+s8.msg+'). Le serveur Netlify utilise peut-etre un autre projet Firebase (verifier FIREBASE_SERVICE_ACCOUNT : project_id doit etre statanalyse-pro).');
       else if(s8.status===503)cause('Serveur : FIREBASE_SERVICE_ACCOUNT absent ou invalide.');
       else if(s8.status>=500)cause('Serveur : erreur interne '+s8.status+' - '+s8.msg);
+      const s9=await post('/.netlify/functions/missions',h,{action:'catalog'});
+      if(s9.status===200&&s9.json){
+        log('9. Missions : HTTP 200 - service '+(s9.json.enabled?'OUVERT':'FERME (l\'admin doit l\'ouvrir)')+' - admin='+(s9.json.isAdmin?'OUI':'NON')+' - visible pour vous='+(s9.json.open?'OUI':'NON')+(s9.json.full?' - CAPACITE ATTEINTE':''),'ok');
+        if(!s9.json.isAdmin)cause('Vous n\'etes pas reconnu admin : ajoutez votre UID (affiche plus haut) dans ADMIN_UIDS sur Netlify, puis redeployez.');
+      }else{
+        log('9. Missions : HTTP '+s9.status+' - '+s9.msg,'ko');
+        cause('Missions : le serveur refuse l\'appel ('+s9.status+' - '+s9.msg+'). Si 401/403 : FIREBASE_SERVICE_ACCOUNT doit etre celui de statanalyse-pro.');
+      }
     }catch(e){log('8. Erreur : '+e.message,'ko')}
     if(!causes.length)log('TOUT EST OK : la connexion fonctionne sur ce domaine.','ok');
     verdict();
