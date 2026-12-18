@@ -49,7 +49,7 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
 
   const headers = {
     'Access-Control-Allow-Origin': _allow,
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Firebase-AppCheck',
     'Access-Control-Allow-Methods': 'GET, OPTIONS',
     'Access-Control-Expose-Headers': 'X-Credits-Remaining, X-Deja-Paye',
   };
@@ -60,6 +60,10 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
   }
 
   const jsonHeaders = { ...headers, 'Content-Type': 'application/json' };
+
+  // App Check (actif seulement si REQUIRE_APP_CHECK=true côté Netlify) : cette route débite des chimis.
+  try { await require('./_security').verifyAppCheck(event); }
+  catch (x) { return { statusCode: x.status || 401, headers: jsonHeaders, body: JSON.stringify({ error: x.message || 'App Check requis' }) }; }
 
   try {
     // ── 1. Authentification étudiant ──

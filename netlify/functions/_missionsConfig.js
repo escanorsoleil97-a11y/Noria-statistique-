@@ -6,6 +6,7 @@
 //   maxActive    : nombre maximal de missions payées en cours de traitement (anti-saturation)
 //   memoireVideo : propose la vidéo offerte (facultative) dans le pack Mémoire
 //   memoirePptx  : propose le PowerPoint offert (facultatif) dans le pack Mémoire
+//   coachVisible : affiche l'accès « Coach Étudiant » (accueil + menu) aux étudiants
 // ═══════════════════════════════════════════════════════════════════════════
 
 /** Statuts qui comptent comme « en cours de traitement » (payée, pas encore livrée ni clôturée). */
@@ -30,6 +31,7 @@ async function getConfig(db, force) {
     maxActive: clampMax(d.maxActive),
     memoireVideo: d.memoireVideo !== false,
     memoirePptx: d.memoirePptx !== false,
+    coachVisible: d.coachVisible !== false,
   };
   _cacheAt = Date.now();
   return _cache;
@@ -42,6 +44,7 @@ async function saveConfig(db, input, byUid) {
     maxActive: clampMax(c.maxActive),
     memoireVideo: c.memoireVideo === true,
     memoirePptx: c.memoirePptx === true,
+    coachVisible: c.coachVisible !== false,
     updatedAt: new Date().toISOString(),
     updatedBy: byUid || null,
   };

@@ -157,7 +157,10 @@ service cloud.firestore {
     }
 
     match /epreuvesPDF/{id} {
-      allow read: if request.auth != null;
+      // Lecture réservée à l'admin : le document contient les références Cloudinary
+      // (publicId…). Les étudiants passent par listEpreuvesPDF (métadonnées seulement)
+      // puis lireEpreuvePDF (débit + URL signée côté serveur).
+      allow read: if isAdmin();
       allow write: if isAdmin();
     }
 

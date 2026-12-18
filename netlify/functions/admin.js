@@ -240,6 +240,7 @@ function buildDashboard(stats, users, uid, alerts, token) {
     <a href="#pane-ranking" class="tab-btn" data-tab="ranking" aria-selected="false" role="button">🏆 Classement</a>
     <a href="#pane-chimilinks" class="tab-btn" data-tab="chimilinks" aria-selected="false" role="button">⚡ Liens chimi</a>
     <a href="#pane-infos" class="tab-btn" data-tab="infos" aria-selected="false" role="button">📢 Infos & Budget</a>
+    <a href="#pane-missions" class="tab-btn" data-tab="missions" aria-selected="false" role="button">🧑‍🏫 Missions</a>
   </div>
 
 
@@ -582,6 +583,39 @@ function buildDashboard(stats, users, uid, alerts, token) {
     </div>
   </div>
 
+  <!-- MISSIONS -->
+  <div id="pane-missions" class="tab-pane">
+    <div class="card" style="max-width:560px">
+      <div class="section">⚙️ Réglages Missions</div>
+      <div id="mad-status" style="font-size:0.82rem;color:#94a3b8;margin:8px 0">Chargement…</div>
+      <label style="display:flex;gap:8px;align-items:center;margin:8px 0;font-size:0.85rem"><input type="checkbox" id="mad-enabled"> Missions visibles et ouvertes aux étudiants</label>
+      <label style="display:flex;gap:8px;align-items:center;margin:8px 0;font-size:0.85rem"><input type="checkbox" id="mad-coach"> Coach Étudiant visible (accueil et menu)</label>
+      <label style="display:flex;gap:8px;align-items:center;margin:8px 0;font-size:0.85rem">Missions en cours maximum
+        <input type="number" id="mad-max" min="1" max="500" style="width:90px;padding:6px;border-radius:6px;border:1px solid #334155;background:#0f172a;color:#f1f5f9"></label>
+      <div style="font-size:0.78rem;color:#94a3b8;margin:10px 0 4px">Pack Mémoire : options offertes (facultatives pour l'étudiant)</div>
+      <label style="display:flex;gap:8px;align-items:center;margin:6px 0;font-size:0.85rem"><input type="checkbox" id="mad-video"> 🎬 Afficher « Vidéo offerte »</label>
+      <label style="display:flex;gap:8px;align-items:center;margin:6px 0;font-size:0.85rem"><input type="checkbox" id="mad-pptx"> 📊 Afficher « PowerPoint offert »</label>
+      <button class="btn-act btn-green" style="margin-top:8px" onclick="saveMissionsCfg()">Enregistrer</button>
+      <div id="mad-msg" style="font-size:0.78rem;color:#94a3b8;margin-top:6px"></div>
+    </div>
+
+    <div class="card" style="max-width:560px">
+      <div class="section">👥 Analystes</div>
+      <input type="text" id="mad-uid" placeholder="UID de l'analyste (Firebase > Authentication)" style="width:100%;padding:8px;border-radius:6px;border:1px solid #334155;background:#0f172a;color:#f1f5f9;margin-top:8px">
+      <div style="font-size:0.78rem;color:#94a3b8;margin:8px 0 4px">Packs autorisés (rien de coché = tous)</div>
+      <label style="margin-right:12px;font-size:0.85rem"><input type="checkbox" class="mad-pack" value="collecte"> Collecte</label>
+      <label style="margin-right:12px;font-size:0.85rem"><input type="checkbox" class="mad-pack" value="analyse"> Analyse</label>
+      <label style="font-size:0.85rem"><input type="checkbox" class="mad-pack" value="memoire"> Mémoire</label>
+      <div><button class="btn-act btn-green" style="margin-top:8px" onclick="saveAnalyst()">Ajouter / mettre à jour</button></div>
+      <div id="mad-analysts" style="margin-top:10px;font-size:0.82rem"></div>
+    </div>
+
+    <div class="card">
+      <div class="section">📋 Toutes les missions (100 dernières)</div>
+      <div id="mad-list" style="overflow-x:auto;font-size:0.8rem">Chargement…</div>
+    </div>
+  </div>
+
   <!-- INFOS & BUDGET -->
   <div id="pane-infos" class="tab-pane">
     <div class="card" style="max-width:480px">
@@ -661,7 +695,8 @@ function buildDashboard(stats, users, uid, alerts, token) {
         promo: () => loadPromoConfig(),
         help: () => Promise.all([loadHelpConfig(), loadHelpRequests(), loadRewardRequests()]),
         ranking: () => loadQuarterRanking(),
-        infos: () => Promise.all([loadInfosAdmin(), loadBudgetStatus(), loadProfilStats()])
+        infos: () => Promise.all([loadInfosAdmin(), loadBudgetStatus(), loadProfilStats()]),
+        missions: () => loadMissionsAdmin()
       };
       if (loaders[id]) {
         Promise.resolve(loaders[id]()).catch(function(err) {
@@ -926,6 +961,82 @@ function buildDashboard(stats, users, uid, alerts, token) {
     // ── Campagnes groupe ─────────────────────────────────────────────
     async function groupApi(action, payload) { const token=await getFreshAdminToken(); const r=await fetch('/.netlify/functions/groupCampaign',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+token},body:JSON.stringify({action,...payload})}); return r.json(); }
     async function growthApi(action, payload) { const token=await getFreshAdminToken(); const r=await fetch('/.netlify/functions/growth',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+token},body:JSON.stringify({action,...payload})}); return r.json(); }
+    function mEsc(v) { return String(v == null ? '' : v).split('&').join('&amp;').split('<').join('&lt;').split('>').join('&gt;').split('"').join('&quot;'); }
+    async function missionsApi(action, payload) {
+      const token = await getFreshAdminToken();
+      const r = await fetch('/.netlify/functions/missions', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token }, body: JSON.stringify(Object.assign({ action: action }, payload || {})) });
+      let d = {}; try { d = await r.json(); } catch (_) {}
+      if (!r.ok || d.ok === false) throw new Error(d.error || ('Erreur ' + r.status));
+      return d;
+    }
+    const MAD_STATUS = { attente_paiement: 'En attente de paiement', payee: 'Payée', formulaire_recu: 'Demande reçue', assignee: 'Prise en charge', en_cours: 'En cours', collecte: 'Collecte', livree: 'Livrée', revision: 'Révision', cloturee: 'Clôturée' };
+    async function loadMissionsAdmin() {
+      try {
+        const res = await Promise.all([missionsApi('getConfig'), missionsApi('listAnalysts'), missionsApi('listAll')]);
+        const c = res[0].config;
+        document.getElementById('mad-enabled').checked = !!c.enabled;
+        document.getElementById('mad-coach').checked = c.coachVisible !== false;
+        document.getElementById('mad-max').value = c.maxActive;
+        document.getElementById('mad-video').checked = !!c.memoireVideo;
+        document.getElementById('mad-pptx').checked = !!c.memoirePptx;
+        const full = c.active >= c.maxActive;
+        document.getElementById('mad-status').innerHTML = 'Service : <b style="color:' + (c.enabled ? '#10b981' : '#ef4444') + '">' + (c.enabled ? 'OUVERT' : 'FERMÉ') + '</b> — missions en cours : <b style="color:#f1f5f9">' + c.active + ' / ' + c.maxActive + '</b>' + (full ? ' <span style="color:#f59e0b">(capacité atteinte)</span>' : '');
+        const an = res[1].items;
+        document.getElementById('mad-analysts').innerHTML = an.length ? an.map(function (a) {
+          const packs = (a.packs && a.packs.length) ? a.packs.join(', ') : 'tous les packs';
+          return '<div style="border-top:1px solid #334155;padding:8px 0"><div><b>' + mEsc(a.email || a.uid) + '</b> ' + (a.active ? '<span style="color:#10b981">actif</span>' : '<span style="color:#ef4444">inactif</span>') + '</div>'
+            + '<div style="color:#94a3b8;font-size:0.74rem;word-break:break-all">' + mEsc(a.uid) + ' — ' + mEsc(packs) + '</div>'
+            + '<button class="btn-act btn-green" data-uid="' + mEsc(a.uid) + '" data-active="' + (a.active ? '0' : '1') + '" onclick="toggleAnalyst(this)">' + (a.active ? 'Désactiver' : 'Activer') + '</button> '
+            + '<button class="btn-act" data-uid="' + mEsc(a.uid) + '" data-packs="' + mEsc((a.packs || []).join(',')) + '" onclick="editAnalyst(this)">Modifier</button></div>';
+        }).join('') : '<div style="color:#94a3b8">Aucun analyste. Ajoutez-en un ci-dessus.</div>';
+        const ms = res[2].items;
+        document.getElementById('mad-list').innerHTML = ms.length
+          ? '<table><thead><tr><th>Date</th><th>Pack</th><th>Étudiant</th><th>Thème</th><th>Prix</th><th>Statut</th><th>Options</th><th></th></tr></thead><tbody>' + ms.map(function (m) {
+              const opt = m.options ? ((m.options.video ? 'vidéo ' : '') + (m.options.pptx ? 'PPTX' : '')) : '';
+              const closable = m.status !== 'cloturee' && m.status !== 'attente_paiement';
+              return '<tr><td>' + mEsc((m.createdAt || '').slice(0, 10)) + '</td><td>' + mEsc(m.packLabel) + '</td><td>' + mEsc(m.email) + '</td><td>' + mEsc(m.theme) + '</td><td>' + mEsc(m.prix) + '</td><td>' + mEsc(MAD_STATUS[m.status] || m.status) + '</td><td>' + mEsc(opt) + '</td><td>'
+                + (closable ? '<button class="btn-act btn-red" data-id="' + mEsc(m.id) + '" onclick="closeMissionAdmin(this)">Clôturer</button>' : '') + '</td></tr>';
+            }).join('') + '</tbody></table>'
+          : '<div style="color:#94a3b8">Aucune mission pour le moment.</div>';
+      } catch (e) {
+        document.getElementById('mad-status').textContent = '❌ ' + e.message;
+      }
+    }
+    async function saveMissionsCfg() {
+      const msg = document.getElementById('mad-msg'); msg.textContent = '⏳ Enregistrement…';
+      try {
+        await missionsApi('setConfig', { config: { enabled: document.getElementById('mad-enabled').checked, coachVisible: document.getElementById('mad-coach').checked, maxActive: parseInt(document.getElementById('mad-max').value, 10) || 20, memoireVideo: document.getElementById('mad-video').checked, memoirePptx: document.getElementById('mad-pptx').checked } });
+        msg.textContent = '✅ Enregistré';
+        loadMissionsAdmin();
+      } catch (e) { msg.textContent = '❌ ' + e.message; }
+    }
+    async function saveAnalyst() {
+      const msg = document.getElementById('mad-msg');
+      const uidv = document.getElementById('mad-uid').value.trim();
+      if (!uidv) { msg.textContent = '❌ UID de l analyste requis'; return; }
+      const packs = Array.prototype.slice.call(document.querySelectorAll('.mad-pack')).filter(function (x) { return x.checked; }).map(function (x) { return x.value; });
+      try {
+        await missionsApi('setAnalyst', { uid: uidv, active: true, packs: packs });
+        msg.textContent = '✅ Analyste enregistré';
+        document.getElementById('mad-uid').value = '';
+        loadMissionsAdmin();
+      } catch (e) { msg.textContent = '❌ ' + e.message; }
+    }
+    async function toggleAnalyst(btn) {
+      try { await missionsApi('setAnalyst', { uid: btn.dataset.uid, active: btn.dataset.active === '1' }); loadMissionsAdmin(); }
+      catch (e) { document.getElementById('mad-msg').textContent = '❌ ' + e.message; }
+    }
+    function editAnalyst(btn) {
+      document.getElementById('mad-uid').value = btn.dataset.uid;
+      const sel = (btn.dataset.packs || '').split(',');
+      document.querySelectorAll('.mad-pack').forEach(function (x) { x.checked = sel.indexOf(x.value) >= 0; });
+      document.getElementById('mad-uid').scrollIntoView();
+    }
+    async function closeMissionAdmin(btn) {
+      if (!confirm('Clôturer cette mission ? Les fichiers restent 7 jours.')) return;
+      try { await missionsApi('close', { id: btn.dataset.id }); loadMissionsAdmin(); }
+      catch (e) { document.getElementById('mad-msg').textContent = '❌ ' + e.message; }
+    }
     async function loadBudgetStatus() {
       const el = document.getElementById('budget-status'); if (!el) return;
       el.textContent = 'Chargement…';

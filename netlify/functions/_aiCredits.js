@@ -222,8 +222,11 @@ async function debit(uid, o) {
       } };
     }
 
-    const gSnap = await tx.get(getDb().collection('chimiGrants').where('uid', '==', uid).where('remaining', '>', 0));
-    const sp = computeSpend(data, gSnap.docs, cost, now);
+    // Un seul filtre d'égalité (index automatique) : l'ancienne requête uid == + remaining > 0
+    // exigeait un index composite Firestore, et son absence faisait échouer tout le débit (HTTP 500).
+    const gSnap = await tx.get(getDb().collection('chimiGrants').where('uid', '==', uid));
+    const gDocs = gSnap.docs.filter(d => Number((d.data() || {}).remaining) > 0);
+    const sp = computeSpend(data, gDocs, cost, now);
     const applyGrants = () => sp.grantWrites.forEach(([id, upd]) => tx.update(getDb().collection('chimiGrants').doc(id), upd));
 
     if (sp.insufficient) {

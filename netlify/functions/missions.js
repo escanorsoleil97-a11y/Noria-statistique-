@@ -99,6 +99,16 @@ async function analystPacks(decoded) {
   return Array.isArray(p) && p.length ? p.map(String) : null;
 }
 
+/** { uid: email } pour une liste d'UID (lecture groupée, champ email seulement). */
+async function emailsOf(uids) {
+  const list = [...new Set((uids || []).filter(Boolean))].slice(0, 200);
+  const out = {};
+  if (!list.length) return out;
+  const snaps = await db.getAll(...list.map((u) => db.collection('users').doc(u)), { fieldMask: ['email'] });
+  snaps.forEach((x) => { if (x.exists) out[x.id] = x.data().email || ''; });
+  return out;
+}
+
 async function loadMission(id) {
   const sid = sec.safeId(id, 40);
   if (!sid) throw fail(400, 'Mission invalide.');
@@ -187,7 +197,7 @@ exports.handler = async (event) => {
       const isAdm = sec.isAdmin(decoded);
       return reply(200, {
         ok: true, plan, packs, charte: M.CHARTE, supplement10: M.SUPPLEMENT_10_VARIABLES,
-        enabled: st.cfg.enabled, full: st.cfg.enabled && st.full, open: st.open || isAdm,
+        enabled: st.cfg.enabled, coachVisible: st.cfg.coachVisible, full: st.cfg.enabled && st.full, open: st.open || isAdm,
         options: { video: st.cfg.memoireVideo, pptx: st.cfg.memoirePptx },
         isAdmin: isAdm,
         config: isAdm ? Object.assign({}, st.cfg, { active: st.active }) : undefined,
@@ -473,11 +483,13 @@ exports.handler = async (event) => {
     }
 
     // ═════════════════ ADMIN ═════════════════
-    if (['setAnalyst', 'listAnalysts', 'close', 'getConfig', 'setConfig'].includes(action)) {
+    if (['setAnalyst', 'listAnalysts', 'listAll', 'close', 'getConfig', 'setConfig'].includes(action)) {
       if (!sec.isAdmin(decoded)) throw fail(403, 'Accès administrateur requis.');
       if (action === 'setAnalyst') {
         const a = sec.safeId(body.uid, 128); if (!a) throw fail(400, 'Identifiant invalide.');
-        await db.collection('analystes').doc(a).set({ active: body.active !== false, updatedAt: nowIso(), updatedBy: uid }, { merge: true });
+        const upd = { active: body.active !== false, updatedAt: nowIso(), updatedBy: uid };
+        if (Array.isArray(body.packs)) upd.packs = body.packs.map(String).filter((k) => M.PACKS[k]);
+        await db.collection('analystes').doc(a).set(upd, { merge: true });
         return reply(200, { ok: true });
       }
       if (action === 'getConfig') {
@@ -491,7 +503,20 @@ exports.handler = async (event) => {
       }
       if (action === 'listAnalysts') {
         const s = await db.collection('analystes').limit(100).get();
-        return reply(200, { ok: true, items: s.docs.map((d) => ({ uid: d.id, ...d.data() })) });
+        const emails = await emailsOf(s.docs.map((d) => d.id));
+        return reply(200, { ok: true, items: s.docs.map((d) => ({ uid: d.id, email: emails[d.id] || '', ...d.data() })) });
+      }
+      if (action === 'listAll') {
+        const s = await db.collection(COLL).orderBy('createdAt', 'desc').limit(100).get();
+        const emails = await emailsOf(s.docs.map((d) => d.data().uid));
+        return reply(200, { ok: true, items: s.docs.map((d) => {
+          const m = d.data();
+          return {
+            id: d.id, pack: m.pack, packLabel: (M.PACKS[m.pack] || {}).label || m.pack, status: m.status, prix: m.prix || 0,
+            theme: (m.form && m.form.theme) || '', email: emails[m.uid] || m.uid || '', createdAt: m.createdAt || '',
+            analystUid: m.analystUid || null, options: (m.form && m.form.options) || null,
+          };
+        }) });
       }
       if (action === 'close') {
         const { ref, id, m } = await loadMission(body.id);
