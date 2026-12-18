@@ -9281,7 +9281,14 @@ Réponds en sections courtes: (1) reformulation du problème, (2) variable dépe
      Mode global "all" = un seul tableau pour toutes les sections. */
   window.__sectionModes=window.__sectionModes||{};
   window.__sectionAll=!!window.__sectionAll;
-  function vars(){return (typeof DB_VARS!=="undefined"&&Array.isArray(DB_VARS))?DB_VARS:[]}
+  function vars(){
+    var db=(typeof DB_VARS!=="undefined"&&Array.isArray(DB_VARS))?DB_VARS:[];
+    var cs=(window.COLS||[]).filter(function(c){return c&&String(c.section||"").trim()});
+    if(!cs.length) return db;
+    var has={}; db.forEach(function(v){ if(String(v.section||"").trim()) has[v.name]=1; });
+    var imp=cs.filter(function(c){return !has[c.name]}).map(function(c){return {name:c.name,section:c.section}});
+    return imp.concat(db);
+  }
   function colNames(){return (window.COLS||[]).map(function(c){return c.name})}
   function sections(){
     var cols=colNames(),by={},order=[];
@@ -9350,6 +9357,290 @@ Réponds en sections courtes: (1) reformulation du problème, (2) variable dépe
       return r;
     };
   }
+})();
+</script>
+<style id="import-sections-css">
+.nsp-overlay{position:fixed;inset:0;z-index:1600;display:none;align-items:center;justify-content:center;padding:14px;background:rgba(15,23,42,.62);backdrop-filter:blur(5px);-webkit-backdrop-filter:blur(5px)}
+.nsp-overlay.open{display:flex;animation:nspFade .18s ease-out}
+@keyframes nspFade{from{opacity:0}to{opacity:1}}
+@keyframes nspRise{from{opacity:0;transform:translateY(14px) scale(.985)}to{opacity:1;transform:none}}
+.nsp-box{width:100%;max-width:880px;max-height:94vh;display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--border);border-radius:18px;box-shadow:0 24px 70px rgba(15,23,42,.35);overflow:hidden;animation:nspRise .24s ease-out}
+.nsp-head{padding:18px 22px 14px;background:linear-gradient(135deg,var(--accent),#7c3aed);color:#fff;position:relative}
+.nsp-head h3{font-family:'Syne',sans-serif;font-size:1.12rem;font-weight:700;margin:0 0 4px;display:flex;align-items:center;gap:8px}
+.nsp-head p{font-size:.8rem;opacity:.92;margin:0;line-height:1.45;max-width:640px}
+.nsp-x{position:absolute;top:12px;right:14px;background:rgba(255,255,255,.18);border:0;color:#fff;width:30px;height:30px;border-radius:50%;cursor:pointer;font-size:.95rem}
+.nsp-x:hover{background:rgba(255,255,255,.32)}
+.nsp-stats{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.nsp-pill{background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.28);border-radius:999px;padding:3px 11px;font-size:.72rem;font-weight:600}
+.nsp-body{padding:16px 18px;overflow-y:auto;flex:1;background:var(--bg)}
+.nsp-sec{background:var(--card);border:1px solid var(--border);border-radius:14px;margin-bottom:12px;overflow:hidden;box-shadow:var(--shadow)}
+.nsp-sec.loose{border-style:dashed;background:var(--surface2)}
+.nsp-sec-h{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 12px;border-bottom:1px solid var(--border);background:var(--surface2)}
+.nsp-ico{font-size:1.05rem}
+.nsp-name{flex:1;min-width:150px;font-family:'Syne',sans-serif;font-weight:700;font-size:.9rem;color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:6px 10px}
+.nsp-name:focus{outline:2px solid var(--accent);outline-offset:0;border-color:var(--accent)}
+.nsp-count{font-size:.72rem;color:var(--muted);font-weight:600;white-space:nowrap}
+.nsp-sel{font-size:.74rem;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:5px 7px;max-width:100%}
+.nsp-ib{border:1px solid var(--border);background:var(--surface);color:var(--muted);border-radius:8px;padding:5px 9px;cursor:pointer;font-size:.74rem;font-weight:600}
+.nsp-ib:hover{color:#ef4444;border-color:#ef4444}
+.nsp-tw{overflow-x:auto}
+.nsp-t{width:100%;border-collapse:collapse;font-size:.78rem;min-width:520px}
+.nsp-t th{text-align:left;padding:7px 12px;color:var(--muted);font-weight:600;font-size:.68rem;text-transform:uppercase;letter-spacing:.04em;border-bottom:1px solid var(--border)}
+.nsp-t td{padding:7px 12px;border-bottom:1px solid var(--border);vertical-align:middle}
+.nsp-t tr:last-child td{border-bottom:0}
+.nsp-v{font-weight:600;color:var(--text);word-break:break-word}
+.nsp-tag{display:inline-block;border-radius:6px;padding:1px 8px;font-size:.68rem;font-weight:700}
+.nsp-tag.num{background:rgba(37,99,235,.12);color:#2563eb}
+.nsp-tag.cat{background:rgba(124,58,237,.12);color:#7c3aed}
+.nsp-miss{color:var(--muted)}
+.nsp-miss.warn{color:#b45309;font-weight:700}
+.nsp-miss.bad{color:#ef4444;font-weight:700}
+.nsp-empty{padding:14px;text-align:center;color:var(--muted);font-size:.78rem}
+.nsp-add{width:100%;border:1.5px dashed var(--border);background:transparent;color:var(--accent);font-weight:700;font-size:.8rem;padding:10px;border-radius:12px;cursor:pointer}
+.nsp-add:hover{background:var(--accent-glow);border-color:var(--accent)}
+.nsp-foot{padding:12px 18px;border-top:1px solid var(--border);background:var(--surface);display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.nsp-foot .grow{flex:1}
+.nsp-hint{font-size:.72rem;color:var(--muted);display:flex;align-items:center;gap:6px;cursor:pointer}
+.nsp-ghost{background:transparent;border:0;color:var(--muted);font-size:.78rem;font-weight:600;cursor:pointer;padding:8px 10px;border-radius:8px}
+.nsp-ghost:hover{color:var(--text);background:var(--surface2)}
+.nsp-go{font-size:.9rem!important;padding:11px 22px!important}
+.nsp-open-btn{margin-left:auto}
+@media(max-width:640px){.nsp-overlay{padding:0;align-items:flex-end}.nsp-box{max-height:96vh;border-radius:18px 18px 0 0}.nsp-foot .grow{display:none}.nsp-foot .btn{flex:1}}
+@media(prefers-reduced-motion:reduce){.nsp-overlay.open,.nsp-box{animation:none}}
+</style>
+<script id="import-sections">
+(function(){
+  "use strict";
+  /* Aperçu modifiable des sections après import d'un fichier.
+     - génération automatique (préfixe commun, sinon type) ;
+     - l'utilisateur peut renommer / déplacer / fusionner / supprimer ;
+     - « Valider directement » accepte la proposition telle quelle ;
+     - « Passer » conserve exactement le comportement d'avant (aucune section).
+     Les sections sont stockées dans COLS[i].section : lues par « sections-analysis »,
+     par l'export Word, et enregistrées avec la base. */
+  var MISSING=/^(|undefined|null|na|n\/a|nan|#n\/a|-|--)$/i;
+  var LS_SKIP="noria_sections_autovalidate";
+  var S=null, root=null, prevOverflow="";
+
+  function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
+  function norm(s){return String(s||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase()}
+  function cols(){return Array.isArray(window.COLS)?window.COLS:[]}
+  function data(){return Array.isArray(window.DATA)?window.DATA:[]}
+  function fmtInt(n){try{return Number(n).toLocaleString("fr-FR")}catch(e){return String(n)}}
+
+  /* ── Correctif détection de type : « NA », « null », « - » ne comptent plus comme des modalités ── */
+  var _dt=window.detectType;
+  if(typeof _dt==="function"){
+    window.detectType=function(name){
+      try{
+        var vals=data().map(function(r){return String(r[name]==null?"":r[name]).trim()}).filter(function(v){return !MISSING.test(v)});
+        if(!vals.length) return _dt.apply(this,arguments);
+        var isNum=vals.every(function(v){return !isNaN(v.replace(",","."))});
+        var uniq={};vals.forEach(function(v){uniq[v.toLowerCase()]=1});
+        return isNum&&Object.keys(uniq).length>10?"num":"cat";
+      }catch(e){return _dt.apply(this,arguments)}
+    };
+  }
+
+  /* ── Statistiques par colonne ── */
+  function computeStats(){
+    var rows=data(), out={};
+    cols().forEach(function(c){
+      var n=0;
+      for(var i=0;i<rows.length;i++){var v=rows[i][c.name];if(!MISSING.test(String(v==null?"":v).trim()))n++}
+      out[c.name]={n:n,miss:rows.length-n,type:c.type==="num"?"num":"cat",total:rows.length};
+    });
+    return out;
+  }
+
+  /* ── Génération automatique ── */
+  function prefixOf(name){
+    var s=norm(name).trim();
+    var m=s.match(/^([a-z]{1,12})[\s_.\-]*\d+$/);            /* Q1, q_2, item-3 */
+    if(m) return {key:m[1],label:m[1].length<=3?m[1].toUpperCase():m[1].charAt(0).toUpperCase()+m[1].slice(1),serie:true};
+    var t=s.split(/[\s_.\-:\/]+/).filter(Boolean);
+    if(t.length>=2&&t[0].length>=2&&!/^\d+$/.test(t[0])) return {key:t[0],label:t[0].charAt(0).toUpperCase()+t[0].slice(1),serie:false};
+    return null;
+  }
+  function uniqueName(name,taken){
+    var base=String(name||"Section").trim().slice(0,60)||"Section", n=base, i=2;
+    while(taken.indexOf(norm(n))>-1){n=base+" ("+i+")";i++}
+    taken.push(norm(n));return n;
+  }
+  function generate(stats){
+    var names=cols().map(function(c){return c.name});
+    var usable=names.filter(function(n){return stats[n].n>0});          /* colonnes vides : jamais dans une section */
+    var loose=names.filter(function(n){return stats[n].n===0});
+    var groups={}, order=[], used={};
+    usable.forEach(function(n){
+      var p=prefixOf(n); if(!p) return;
+      (groups[p.key]=groups[p.key]||{label:p.label,serie:p.serie,vars:[]}).vars.push(n);
+    });
+    Object.keys(groups).forEach(function(k){
+      var g=groups[k];
+      if(g.vars.length>=2&&g.vars.length<usable.length){g.vars.forEach(function(n){used[n]=1});order.push(g)}
+    });
+    var rest=usable.filter(function(n){return !used[n]});
+    var quali=rest.filter(function(n){return stats[n].type==="cat"}), quanti=rest.filter(function(n){return stats[n].type==="num"});
+    if(quali.length) order.push({label:"Variables qualitatives",vars:quali});
+    if(quanti.length) order.push({label:"Variables quantitatives",vars:quanti});
+    var taken=[], idx={};names.forEach(function(n,i){idx[n]=i});
+    order.sort(function(a,b){return Math.min.apply(null,a.vars.map(function(n){return idx[n]}))-Math.min.apply(null,b.vars.map(function(n){return idx[n]}))});
+    var sections=order.map(function(g,i){
+      var label=g.serie?("Série « "+g.label+" »"):g.label;
+      return {id:"s"+(i+1),name:uniqueName(label,taken),vars:g.vars.slice().sort(function(a,b){return idx[a]-idx[b]})};
+    });
+    return {sections:sections,loose:loose,seq:sections.length};
+  }
+  function fromExisting(){
+    var by={}, ord=[], loose=[];
+    cols().forEach(function(c){
+      var s=String(c.section||"").trim();
+      if(!s){loose.push(c.name);return}
+      if(!by[s]){by[s]=[];ord.push(s)} by[s].push(c.name);
+    });
+    return {sections:ord.map(function(s,i){return {id:"s"+(i+1),name:s,vars:by[s]}}),loose:loose,seq:ord.length};
+  }
+  function prune(){S.sections=S.sections.filter(function(s){return s.vars.length>0||s.keep})}   /* jamais de section vide, sauf celle que l'utilisateur vient de créer */
+  function snapshot(){return JSON.stringify([S.sections.map(function(s){return [s.name,s.vars]}),S.loose])}
+
+  /* ── Rendu ── */
+  function render(){
+    prune();
+    var rows=data().length, nv=cols().length, ns=S.sections.length;
+    var opts=function(excl){return S.sections.filter(function(s){return s.id!==excl}).map(function(s){return '<option value="'+s.id+'">'+esc(s.name)+'</option>'}).join("")};
+    function varRow(n,cur){
+      var st=S.stats[n]||{n:0,miss:0,type:"cat"}, pct=rows?Math.round(st.miss/rows*1000)/10:0;
+      var cls=pct>=40?"bad":pct>=15?"warn":"";
+      var sel='<select class="nsp-sel" data-act="move" data-var="'+esc(n)+'"><option value="">Déplacer vers…</option>'+S.sections.filter(function(s){return s.id!==cur}).map(function(s){return '<option value="'+s.id+'">'+esc(s.name)+'</option>'}).join("")+(cur?'<option value="__loose">Sans section</option>':"")+'</select>';
+      return '<tr><td class="nsp-v">'+esc(n)+'</td><td><span class="nsp-tag '+st.type+'">'+(st.type==="num"?"Quanti":"Quali")+'</span></td><td>'+fmtInt(st.n)+'</td><td class="nsp-miss '+cls+'">'+fmtInt(st.miss)+(st.miss?' ('+String(pct).replace(".",",")+' %)':"")+'</td><td>'+sel+'</td></tr>';
+    }
+    var head='<thead><tr><th>Variable</th><th>Type</th><th>Effectif</th><th>Manquantes</th><th></th></tr></thead>';
+    var html=S.sections.map(function(s){
+      return '<div class="nsp-sec" data-sid="'+s.id+'"><div class="nsp-sec-h"><span class="nsp-ico">📂</span>'
+        +'<input class="nsp-name" data-act="rename" data-sid="'+s.id+'" value="'+esc(s.name)+'" maxlength="60" aria-label="Nom de la section">'
+        +'<span class="nsp-count">'+s.vars.length+' variable'+(s.vars.length>1?"s":"")+'</span>'
+        +(S.sections.length>1?'<select class="nsp-sel" data-act="merge" data-sid="'+s.id+'"><option value="">Fusionner dans…</option>'+opts(s.id)+'</select>':"")
+        +'<button type="button" class="nsp-ib" data-act="del" data-sid="'+s.id+'" title="Supprimer la section (ses variables passent en « Sans section »)">🗑 Supprimer</button></div>'
+        +(s.vars.length?'<div class="nsp-tw"><table class="nsp-t">'+head+'<tbody>'+s.vars.map(function(n){return varRow(n,s.id)}).join("")+'</tbody></table></div>':'<div class="nsp-empty">Section vide — utilisez « Déplacer vers… » sur une variable pour la ranger ici.</div>')+'</div>';
+    }).join("");
+    if(S.loose.length){
+      html+='<div class="nsp-sec loose"><div class="nsp-sec-h"><span class="nsp-ico">🗂</span><b style="font-size:.86rem;flex:1">Sans section</b><span class="nsp-count">'+S.loose.length+' variable'+(S.loose.length>1?"s":"")+' — analysées normalement, hors regroupement</span></div>'
+        +'<div class="nsp-tw"><table class="nsp-t">'+head+'<tbody>'+S.loose.map(function(n){return varRow(n,"")}).join("")+'</tbody></table></div></div>';
+    }
+    if(!S.sections.length&&!S.loose.length) html='<div class="nsp-empty">Aucune variable.</div>';
+    html+='<button type="button" class="nsp-add" data-act="add">➕ Nouvelle section</button>';
+    root.querySelector(".nsp-body").innerHTML=html;
+    root.querySelector(".nsp-stats").innerHTML='<span class="nsp-pill">📂 '+ns+' section'+(ns>1?"s":"")+'</span><span class="nsp-pill">🔢 '+nv+' variable'+(nv>1?"s":"")+'</span><span class="nsp-pill">👥 '+fmtInt(rows)+' observation'+(rows>1?"s":"")+'</span>';
+    var changed=snapshot()!==S.initial;
+    var go=root.querySelector('[data-act="validate"]');
+    go.textContent=changed?"✅ Valider mes modifications":"✅ Valider directement";
+    root.querySelector('[data-act="validate"]').disabled=false;
+  }
+
+  /* ── Actions ── */
+  function find(id){for(var i=0;i<S.sections.length;i++)if(S.sections[i].id===id)return S.sections[i];return null}
+  function removeVar(n){S.sections.forEach(function(s){s.vars=s.vars.filter(function(x){return x!==n})});S.loose=S.loose.filter(function(x){return x!==n})}
+  function onClick(e){
+    var b=e.target.closest("[data-act]"); if(!b||b.tagName==="SELECT"||b.tagName==="INPUT") return;
+    var act=b.getAttribute("data-act"), sid=b.getAttribute("data-sid");
+    if(act==="close"||act==="skip"){close();return}
+    if(act==="validate"){apply();return}
+    if(act==="regen"){S.stats=computeStats();var g=generate(S.stats);S.sections=g.sections;S.loose=g.loose;S.seq=g.seq;render();return}
+    if(act==="add"){S.seq++;var taken=S.sections.map(function(s){return norm(s.name)});
+      S.sections.push({id:"s"+S.seq+"_"+Date.now(),name:uniqueName("Nouvelle section",taken),vars:[],keep:true});
+      render();var ins=root.querySelectorAll(".nsp-name");var last=ins[ins.length-1];if(last){last.focus();last.select();var bd=root.querySelector(".nsp-body");bd.scrollTop=bd.scrollHeight}return}
+    if(act==="del"){var s=find(sid);if(!s)return;S.loose=S.loose.concat(s.vars);S.sections=S.sections.filter(function(x){return x.id!==sid});render();return}
+  }
+  function onChange(e){
+    var t=e.target, act=t.getAttribute&&t.getAttribute("data-act"); if(!act) return;
+    if(act==="rename"){var s=find(t.getAttribute("data-sid"));if(s){s.name=String(t.value).trim().slice(0,60)||s.name;var same=S.sections.filter(function(x){return x!==s&&norm(x.name)===norm(s.name)})[0];if(same){s.name=uniqueName(s.name,S.sections.filter(function(x){return x!==s}).map(function(x){return norm(x.name)}))}t.value=s.name;setTimeout(function(){if(root&&root.classList.contains("open"))render()},300)}return}
+    if(act==="move"&&t.value){var n=t.getAttribute("data-var");removeVar(n);if(t.value==="__loose")S.loose.push(n);else{var d=find(t.value);if(d){d.vars.push(n);d.keep=false}else S.loose.push(n)}
+      var ord={};cols().forEach(function(c,i){ord[c.name]=i});S.sections.forEach(function(x){x.vars.sort(function(a,b){return ord[a]-ord[b]})});S.loose.sort(function(a,b){return ord[a]-ord[b]});render();return}
+    if(act==="merge"&&t.value){var from=find(t.getAttribute("data-sid")),to=find(t.value);if(from&&to&&from!==to){to.vars=to.vars.concat(from.vars);to.keep=false;var o2={};cols().forEach(function(c,i){o2[c.name]=i});to.vars.sort(function(a,b){return o2[a]-o2[b]});S.sections=S.sections.filter(function(x){return x!==from})}render();return}
+    if(act==="auto"){try{localStorage.setItem(LS_SKIP,t.checked?"1":"")}catch(_){}}
+  }
+
+  /* ── Application ── */
+  function apply(){
+    var map={};S.sections.forEach(function(s){s.vars.forEach(function(n){map[n]=s.name})});
+    cols().forEach(function(c){if(map[c.name])c.section=map[c.name];else delete c.section});
+    afterChange("sections");
+  }
+  function afterChange(){
+    close();
+    try{if(document.getElementById("tab-desc")&&document.getElementById("tab-desc").classList.contains("active")&&typeof window.renderDescriptive==="function")window.renderDescriptive()}catch(e){console.warn("[sections]",e)}
+    var withSec=cols().some(function(c){return c.section});
+    var st=document.getElementById("importStatus");
+    if(st&&withSec){var n={};cols().forEach(function(c){if(c.section)n[c.section]=1});st.textContent=st.textContent.replace(/\s*—\s*\d+ section.*$/,"")+" — "+Object.keys(n).length+" section(s) appliquée(s)."}
+    /* enregistre la base avec ses sections (silencieux, sans effet si pas de sauvegarde distante) */
+    try{if(withSec&&window._dbCurrentSavedId&&typeof window.sauvegarderBaseActuelle==="function")window.sauvegarderBaseActuelle(window.__nspName||"Base importée").catch(function(){})}catch(_){}
+    if(typeof window.showToast==="function"){try{window.showToast(withSec?"📂 Sections enregistrées":"Import conservé sans sections","info")}catch(_){}}
+  }
+
+  /* ── Fenêtre ── */
+  function build(){
+    if(root) return;
+    root=document.createElement("div");root.id="nspOverlay";root.className="nsp-overlay";root.setAttribute("role","dialog");root.setAttribute("aria-modal","true");root.setAttribute("aria-labelledby","nspTitle");
+    root.innerHTML='<div class="nsp-box"><div class="nsp-head"><button type="button" class="nsp-x" data-act="close" aria-label="Fermer">✕</button>'
+      +'<h3 id="nspTitle">📂 Organiser vos variables en sections</h3>'
+      +'<p>Nous avons regroupé vos variables automatiquement. Renommez, déplacez, fusionnez ou supprimez ce qui ne convient pas, puis validez — ou validez directement.</p>'
+      +'<div class="nsp-stats"></div></div>'
+      +'<div class="nsp-body"></div>'
+      +'<div class="nsp-foot"><button type="button" class="nsp-ghost" data-act="skip">Passer, sans sections</button><button type="button" class="nsp-ghost" data-act="regen">↺ Régénérer</button>'
+      +'<label class="nsp-hint grow"><input type="checkbox" data-act="auto"> Valider automatiquement à l’avenir</label>'
+      +'<button type="button" class="btn btn-primary nsp-go" data-act="validate">✅ Valider directement</button></div></div>';
+    root.addEventListener("click",function(e){if(e.target===root){close();return}onClick(e)});
+    root.addEventListener("change",onChange);
+    root.addEventListener("keydown",function(e){if(e.key==="Escape")close()});
+    document.body.appendChild(root);
+  }
+  function open(reuse){
+    if(!cols().length||!data().length) return;
+    build();
+    var stats=computeStats(), g=reuse&&cols().some(function(c){return c.section})?fromExisting():generate(stats);
+    S={stats:stats,sections:g.sections,loose:g.loose,seq:g.seq||0,initial:"",pendingNew:null};
+    S.initial=snapshot();
+    var cb=root.querySelector('[data-act="auto"]');try{cb.checked=localStorage.getItem(LS_SKIP)==="1"}catch(_){}
+    render();
+    prevOverflow=document.body.style.overflow;document.body.style.overflow="hidden";
+    root.classList.add("open");
+    setTimeout(function(){var b=root.querySelector('[data-act="validate"]');if(b)b.focus()},60);
+  }
+  function close(){if(!root)return;root.classList.remove("open");document.body.style.overflow=prevOverflow}
+  window.noriaSectionsOpen=function(){open(true)};
+
+  /* ── Déclenchement après import ── */
+  function afterImport(){
+    var stats=computeStats(), g=generate(stats);
+    if(g.sections.length<2) return;                         /* rien d'utile à regrouper : aucun écran */
+    var skip=false;try{skip=localStorage.getItem(LS_SKIP)==="1"}catch(_){}
+    if(skip){S={stats:stats,sections:g.sections,loose:g.loose,seq:g.seq,initial:""};apply();return}
+    open(false);
+  }
+  var _hf=window.handleFile;
+  if(typeof _hf==="function"){
+    window.handleFile=async function(e){
+      var before=window.COLS, f=e&&e.target&&e.target.files&&e.target.files[0];
+      window.__nspName=f?f.name:"";
+      var r=await _hf.apply(this,arguments);
+      try{if(window.COLS!==before&&cols().length&&data().length)afterImport()}catch(err){console.warn("[sections] aperçu indisponible :",err)}
+      return r;
+    };
+  }
+
+  /* Bouton « Organiser en sections » dans la carte de configuration des colonnes */
+  function addButton(){
+    var t=document.querySelector("#previewArea .card-title");
+    if(!t||document.getElementById("nspOpenBtn")) return;
+    var b=document.createElement("button");b.type="button";b.id="nspOpenBtn";b.className="btn btn-secondary btn-sm nsp-open-btn";b.textContent="📂 Organiser en sections";
+    b.onclick=function(){window.noriaSectionsOpen()};t.appendChild(b);
+  }
+  if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",addButton);else addButton();
+
+  /* Vider l'analyse : on referme proprement l'aperçu s'il était ouvert */
+  var _rc=window.resetCurrentAnalysis;
+  if(typeof _rc==="function"){window.resetCurrentAnalysis=function(){try{close()}catch(_){}return _rc.apply(this,arguments)}}
 })();
 </script>
 <script id="missions-ui">
