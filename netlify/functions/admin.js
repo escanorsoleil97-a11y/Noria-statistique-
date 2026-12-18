@@ -789,7 +789,7 @@ function buildDashboard(stats, users, uid, alerts, token) {
           .then(async ({ initializeApp, getApps }) => {
             const cfg = {
               apiKey: 'AIzaSyCxyCziyjy-Mof-LBPyQHjH6ov7HWtZlD0',
-              authDomain: 'pstat-pro-all.netlify.app',
+              authDomain: 'noria-statistique.firebaseapp.com',
               projectId: 'noria-statistique',
               storageBucket: 'noria-statistique.firebasestorage.app',
               messagingSenderId: '387894862766',
