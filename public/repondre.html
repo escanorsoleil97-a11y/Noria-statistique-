@@ -81,6 +81,15 @@ details.recap summary{cursor:pointer;padding:12px 14px;font-weight:700;font-size
 .foot{font-size:.68rem;color:var(--muted);text-align:center;margin-top:18px;line-height:1.6}
 .foot a{color:var(--muted)}
 @media print{body{background:#fff;color:#000;padding:0}.topbar,.foot,.success-actions,#stateForm,#stateLoading,#stateError{display:none!important}.card{box-shadow:none;border:0}details.recap{border:0}details.recap summary{display:none}details.recap>*{display:block}}
+
+#stateForm.need-consent #formFields,#stateForm.need-consent .nav-row,#stateForm.need-consent #pageInd,#stateForm.need-consent #draftBanner,#stateForm.need-consent #formError{display:none!important}
+#consentCard{border-left:4px solid var(--accent)}
+#consentCard h2{font-size:1.02rem;margin:0 0 8px}
+#consentCard ul{margin:8px 0 12px 1.1rem;font-size:.86rem;color:var(--text)}
+#consentCard li{margin:4px 0}
+#consentCard label{display:flex;gap:9px;align-items:flex-start;font-size:.88rem;font-weight:600;cursor:pointer;margin:10px 0}
+#consentCard input[type=checkbox]{width:18px;height:18px;margin-top:2px;flex:none;accent-color:var(--accent)}
+#consentCard .small{font-size:.76rem;color:var(--muted)}
 </style>
 <script src="https://www.google.com/recaptcha/api.js?render=6Lf4HIstAAAAAJI9u9RvcbWm5sk_42rwEgpT6ADZ"></script>
 </head>
@@ -92,12 +101,26 @@ details.recap summary{cursor:pointer;padding:12px 14px;font-weight:700;font-size
 <div class="container">
   <div id="stateLoading" class="card loading"><div class="spinner"></div><p>Chargement du questionnaire…</p></div>
   <div id="stateError" class="card" style="display:none"><div class="error-box" id="errorMsg">Questionnaire introuvable.</div></div>
-  <div id="stateForm" style="display:none">
+  <div id="stateForm" class="need-consent" style="display:none">
     <div class="card">
       <h1 class="q-title" id="formTitle"></h1>
       <div class="q-subtitle" id="formSubtitle"></div>
       <div id="formIntro" style="display:none;margin-top:12px;padding:12px 14px;border-radius:10px;background:rgba(0,212,170,.08);border:1px solid rgba(0,212,170,.25);font-size:.88rem;line-height:1.5;white-space:pre-wrap"></div>
       <div id="attemptMeta" class="q-meta" style="display:none"></div>
+    </div>
+    <div class="card" id="consentCard">
+      <h2>🔒 Avant de commencer</h2>
+      <ul>
+        <li>Ce questionnaire a été créé par un utilisateur de la plateforme <b>Noria Statistique</b> (l’« auteur de l’enquête »). Noria fournit l’outil technique et héberge les réponses pour le compte de l’auteur.</li>
+        <li>Votre participation est <b>volontaire</b>. Vous pouvez abandonner à tout moment avant l’envoi et ne répondre qu’aux questions que vous souhaitez (hors questions obligatoires).</li>
+        <li>Vos réponses servent à l’étude annoncée par l’auteur et sont présentées de manière agrégée. <b>Ne saisissez pas de nom, téléphone ou autre information qui vous identifie</b> sauf si le questionnaire le demande clairement.</li>
+        <li>Si les questions portent sur votre santé ou d’autres sujets sensibles, vous acceptez de répondre en connaissance de cause ; vous pouvez refuser.</li>
+        <li>Vos données sont hébergées chez des prestataires techniques situés hors du Cameroun et protégées par reCAPTCHA contre le spam. Vous pouvez demander l’accès, la correction ou la suppression de vos réponses à l’auteur ou à Noria (voir la <a href="/confidentialite.html" target="_blank" rel="noopener">politique de confidentialité</a>).</li>
+        <li>Si vous êtes mineur selon la loi applicable, demandez l’accord de votre parent ou tuteur avant de répondre.</li>
+      </ul>
+      <label><input type="checkbox" id="consentChk"> <span>J’ai lu cette information, j’accepte de participer volontairement et que mes réponses soient traitées comme indiqué ci-dessus.</span></label>
+      <button type="button" class="btn btn-primary" id="consentBtn" disabled>Commencer le questionnaire</button>
+      <p class="small" style="margin-top:8px"><a href="/confidentialite.html" target="_blank" rel="noopener">Politique de confidentialité</a> · <a href="/cgu-cgv.html" target="_blank" rel="noopener">CGU</a> · <a href="/mentions-legales.html" target="_blank" rel="noopener">Mentions légales</a></p>
     </div>
     <div id="draftBanner" class="banner" style="display:none"><span>💾 Vos réponses précédentes ont été restaurées.</span><button type="button" onclick="clearDraft(true)">Tout effacer</button></div>
     <div id="formFields"></div>
@@ -124,7 +147,7 @@ details.recap summary{cursor:pointer;padding:12px 14px;font-weight:700;font-size
       <a class="btn btn-primary" href="/?src=repondant" target="_blank" rel="noopener" style="text-decoration:none;display:inline-block">Créer mon questionnaire gratuitement</a>
     </div>
   </div>
-  <p class="foot">Propulsé par <a href="/?src=repondant-pied" target="_blank" rel="noopener">Noria Statistique</a> · Ce site est protégé par reCAPTCHA :
+  <p class="foot">Propulsé par <a href="/?src=repondant-pied" target="_blank" rel="noopener">Noria Statistique</a> · <a href="/confidentialite.html" target="_blank" rel="noopener">Confidentialité</a> · <a href="/mentions-legales.html" target="_blank" rel="noopener">Mentions légales</a> · Ce site est protégé par reCAPTCHA :
     <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">Confidentialité</a> ·
     <a href="https://policies.google.com/terms" target="_blank" rel="noopener">Conditions</a></p>
 </div>
@@ -560,5 +583,21 @@ async function repondreEncore() {
 init();
 </script>
 <div style="text-align:center;margin:28px auto 36px;font-size:12px;color:#94a3b8;max-width:520px;padding:0 16px">Un problème pour répondre ? <a href="mailto:noriastatistique@gmail.com" style="color:#00d4aa">noriastatistique@gmail.com</a> · <a href="https://chat.whatsapp.com/CnYyhbKLLwa8oOYlYhtml6?s=sh&p=a&iam=2" target="_blank" rel="noopener" style="color:#00d4aa">Groupe WhatsApp</a></div>
+<script>
+/* Consentement du répondant : le questionnaire reste masqué tant que la case n'est pas cochée. */
+(function(){
+  var qid=''; try{ qid=new URLSearchParams(location.search).get('q')||location.pathname; }catch(e){ qid=location.pathname; }
+  var key='noria_rc_ok_'+String(qid).slice(0,80);
+  function ssGet(k){try{return sessionStorage.getItem(k)}catch(e){return null}}
+  function ssSet(k,v){try{sessionStorage.setItem(k,v)}catch(e){}}
+  var form=document.getElementById('stateForm'), card=document.getElementById('consentCard');
+  var chk=document.getElementById('consentChk'), btn=document.getElementById('consentBtn');
+  if(!form||!card||!chk||!btn) return;
+  function open(){ form.classList.remove('need-consent'); card.style.display='none'; }
+  if(ssGet(key)==='1'){ open(); return; }
+  chk.addEventListener('change',function(){ btn.disabled=!chk.checked; });
+  btn.addEventListener('click',function(){ if(!chk.checked) return; ssSet(key,'1'); open(); try{window.scrollTo({top:0,behavior:'smooth'})}catch(e){} });
+})();
+</script>
 </body>
 </html>

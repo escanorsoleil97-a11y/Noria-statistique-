@@ -131,6 +131,23 @@ exports.handler = async (event) => {
       return reply(200, { ok: true, items: items.filter(Boolean), nextCursor });
     }
 
+    // ── AJOUT : questionnaire lié à une mission non clôturée = verrouillé pour l'étudiant ──
+    // Concerne republier (variables/titre), ouvrir/fermer, limites et suppression : le service payé
+    // et les données de l'analyste restent cohérents jusqu'à la clôture de la mission.
+    if (['republish', 'setVisible', 'setLimits', 'delete'].includes(action)) {
+      const lqid = sec.safeId(body.qid, 100);
+      if (lqid) {
+        const la = await db.collection('questionnaire_admin').doc(lqid).get();
+        const lmid = la.exists && la.data().owner_uid === uid ? sec.safeId(la.data().mission_id, 40) : null;
+        if (lmid) {
+          const lm = await db.collection('missions').doc(lmid).get();
+          if (lm.exists && lm.data().status !== 'cloturee') {
+            return reply(409, { error: 'Ce questionnaire est lié à une mission en cours : il est verrouillé jusqu’à la clôture de la mission. Écrivez à l’analyste dans « Mes missions » pour toute modification.', code: 'mission_locked' });
+          }
+        }
+      }
+    }
+
     // ── REPUBLIER (même lien, même token) ─────────────────────────────────
     if (action === 'republish') {
       const o = await ownedQid(); if (o.err) return o.err;

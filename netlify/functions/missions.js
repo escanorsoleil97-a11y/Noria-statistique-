@@ -60,6 +60,23 @@ function cleanVars(raw) {
   return out;
 }
 function fail(status, message, code) { const e = new Error(message); e.status = status; if (code) e.code = code; return e; }
+/** AJOUT : alerte admin (onglet « Alertes ») quand le filtre de la charte bloque un message. Le texte n'est JAMAIS copié ; une alerte par mission, auteur et heure. */
+async function alertCharte(missionId, uid, role, text, where) {
+  try {
+    const t = String(text || ''), kinds = [];
+    if (/[a-z0-9._-]+@[a-z0-9-]+\.[a-z]{2,}/i.test(t)) kinds.push('e-mail');
+    if (/\+?\d[\d\s.\-]{7,}\d/.test(t)) kinds.push('numéro');
+    if (/\b(whats?app|telegram)\b/i.test(t)) kinds.push('messagerie externe');
+    if (/\b(momo|mobile\s*money|orange\s*money|mtn|virement|paypal)\b/i.test(t)) kinds.push('paiement');
+    const hour = nowIso().slice(0, 13).replace(/[-T]/g, '');
+    const email = (await emailsOf([uid]))[uid] || null;
+    await db.collection('alerts').doc('charte_' + missionId + '_' + uid + '_' + hour).set({
+      type: 'charte_blocked', uid, email,
+      detail: 'Mission ' + missionId + ' (' + (role === 'owner' ? 'étudiant' : 'analyste') + ', ' + where + ') : contenu bloqué par la charte — ' + (kinds.join(', ') || 'motif inconnu'),
+      createdAt: nowIso(), count: admin.firestore.FieldValue.increment(1),
+    }, { merge: true });
+  } catch (e) { console.warn('[missions] alerte charte non écrite :', e.message); }
+}
 
 // ── Notifications : dans l'application + copie e-mail (Resend, si configuré) ──
 async function sendMailCopy(uid, subject, text) {
@@ -341,6 +358,7 @@ exports.handler = async (event) => {
         file = { name: fname, publicId: fp, resourceType: 'raw', format: fext, bytes: fbytes };
       }
       if (!text && !file) throw fail(400, 'Message vide.');
+      if (text && M.looksLikeContactOrMoney(text)) await alertCharte(id, uid, role, text, 'fil');
       if (text && M.looksLikeContactOrMoney(text)) throw fail(400, 'Rappel de la charte : pas de numéro, d’e-mail, de messagerie externe ni d’argent dans le fil. Tout passe par Noria.', 'charte');
       if (!(await sec.rateLimitDurable('msg:' + uid, { limit: 20, windowMs: 60000 }))) throw fail(429, 'Trop de messages, patientez.');
       await ref.collection('messages').add(Object.assign({ from: role === 'owner' ? 'student' : 'analyst', uid, text, at: nowIso() }, file ? { file } : {}));
@@ -383,6 +401,7 @@ exports.handler = async (event) => {
       if ((m.revisionsUsed || 0) >= pack.revisions) throw fail(409, 'Révision incluse déjà utilisée.');
       const note = clip(body.note, 1500);
       if (note.length < 10) throw fail(400, 'Expliquez ce qu’il faut corriger (10 caractères minimum).');
+      if (M.looksLikeContactOrMoney(note)) await alertCharte(id, uid, 'owner', note, 'révision');
       if (M.looksLikeContactOrMoney(note)) throw fail(400, 'Rappel de la charte : pas de numéro, d’e-mail ni d’argent dans le message.', 'charte');
       await ref.update({ status: 'revision', revisionsUsed: admin.firestore.FieldValue.increment(1), updatedAt: nowIso() });
       await ref.collection('messages').add({ from: 'student', uid, text: 'Demande de révision : ' + note, at: nowIso() });
@@ -398,6 +417,166 @@ exports.handler = async (event) => {
       if (!d) throw fail(404, 'Fichier introuvable.');
       if (role === 'owner' && !['livree', 'revision', 'cloturee'].includes(m.status)) throw fail(409, 'Livrable pas encore disponible.');
       return reply(200, { ok: true, url: privateUrl(d), name: d.name });
+    }
+
+    // ── AJOUT : données collectées pour l'analyste de la mission ──────────────────────────────
+    // Réponses du questionnaire lié (m.collect.qid) SANS jeton admin et SANS identité des répondants.
+    // Réservé à l'analyste assigné ou à l'admin ; pagination par curseur (réponse Netlify ≈ 6 Mo max).
+    if (action === 'analystData') {
+      const { id, m } = await loadMission(body.id);
+      const role = await roleOn(decoded, m);
+      if (role !== 'analyst') throw fail(403, 'Accès réservé à l’analyste de cette mission.');
+      if (m.status === 'cloturee' && !sec.isAdmin(decoded)) throw fail(409, 'Mission clôturée : données non disponibles.');
+      const aqid = m.collect && m.collect.qid ? sec.safeId(m.collect.qid, 100) : null;
+      if (!aqid) throw fail(409, 'Aucune collecte liée à cette mission.');
+      if (!(await sec.rateLimitDurable('adata:' + uid, { limit: 30, windowMs: 60000 }))) throw fail(429, 'Trop de requêtes, patientez.');
+      const aLimit = Math.min(1000, Math.max(1, parseInt(body.limit, 10) || 1000));
+      const aCursor = (body.startAfter !== undefined && body.startAfter !== null && body.startAfter !== '') ? sec.safeId(body.startAfter, 150) : null;
+      if (body.startAfter && !aCursor) throw fail(400, 'startAfter invalide.');
+      const aOut = { ok: true, qid: aqid };
+      if (!aCursor) {
+        const qs = await db.collection('questionnaires').doc(aqid).get();
+        if (!qs.exists) throw fail(404, 'Questionnaire introuvable.');
+        aOut.title = qs.data().title;
+        aOut.variables = qs.data().variables;
+        try { aOut.total = await qc.countDocs(db.collection('responses').where('questionnaire_id', '==', aqid)); } catch (_e) { aOut.total = null; }
+        // Journal d'accès (qui, quand, quelle mission) : aucune donnée de répondant n'y est copiée.
+        try { await db.collection('mission_data_access').add({ missionId: id, analystUid: uid, qid: aqid, at: nowIso() }); }
+        catch (e) { console.warn('[missions] journal d’accès non écrit :', e.message); }
+      }
+      let aq = db.collection('responses').where('questionnaire_id', '==', aqid).orderBy(admin.firestore.FieldPath.documentId());
+      if (aCursor) aq = aq.startAfter(aCursor);
+      const aSnap = await aq.select('data', 'created_at').limit(aLimit).get();
+      const aRows = [];
+      let aBytes = 0, aLast = null, aCut = false;
+      for (const d of aSnap.docs) {
+        const r = d.data();
+        const item = { _id: d.id, data: qc.legacyJson(r.data), created_at: r.created_at };
+        const sz = Buffer.byteLength(JSON.stringify(item), 'utf8');
+        if (aRows.length && aBytes + sz > 4500000) { aCut = true; break; }
+        aBytes += sz;
+        aRows.push(item);
+        aLast = d.id;
+      }
+      aOut.responses = aRows;
+      aOut.nextCursor = (aCut || aSnap.size === aLimit) ? aLast : null;
+      return reply(200, aOut);
+    }
+
+    // ── AJOUT : séance de 20 à 30 minutes (pack Mémoire) ───────────────────────────────────────────
+    // État dans missions/{id}.seanceInfo : aucune → proposee → confirmee → realisee
+    //                                      confirmee → a_replanifier (1 report) → proposee … | perdue (2e absence)
+    // Étudiant : seanceStatus, seanceChoose, seanceReport. Analyste (assigné ou admin) : seancePropose, seanceLink, seanceAbsent, seanceDone.
+    if (['seanceStatus', 'seancePropose', 'seanceChoose', 'seanceLink', 'seanceReport', 'seanceAbsent', 'seanceDone'].includes(action)) {
+      const { ref, id, m } = await loadMission(body.id);
+      const role = await roleOn(decoded, m);
+      if (!role) throw fail(403, 'Accès refusé.');
+      const spack = M.PACKS[m.pack] || {};
+      const sinfo = m.seanceInfo || { status: 'aucune', reports: 0 };
+      const sview = (x, enabled) => ({
+        ok: true, enabled: !!enabled, role, status: x.status || 'aucune', slots: x.slots || [], chosen: x.chosen || null,
+        link: (role === 'analyst' || x.status === 'confirmee') ? (x.link || '') : '', reports: x.reports || 0,
+        summaryAt: x.summaryAt || null, missionStatus: m.status, dureeMin: M.SEANCE_DUREE_MIN || 20, dureeMax: M.SEANCE_DUREE_MAX || 30, rules: M.SEANCE_REGLES || [],
+      });
+      if (action === 'seanceStatus') return reply(200, sview(sinfo, spack.seance));
+      if (!spack.seance) throw fail(409, 'Ce pack n’inclut pas de séance.');
+      if (!['assignee', 'collecte', 'en_cours', 'livree', 'revision'].includes(m.status)) throw fail(409, 'La séance n’est pas disponible à ce stade de la mission.');
+      if (!(await sec.rateLimitDurable('seance:' + uid, { limit: 30, windowMs: 60000 }))) throw fail(429, 'Trop de requêtes, patientez.');
+      const needRole = (r) => { if (role !== r) throw fail(403, r === 'analyst' ? 'Action réservée à l’analyste de la mission.' : 'Action réservée à l’étudiant.'); };
+      const HOUR = 3600 * 1000;
+      const mutate = (fn) => db.runTransaction(async (t) => {
+        const snap = await t.get(ref);
+        const cur = (snap.exists && snap.data().seanceInfo) || { status: 'aucune', reports: 0 };
+        if (['realisee', 'perdue'].includes(cur.status)) throw fail(409, 'La séance est déjà terminée.');
+        const out = fn(cur, t);
+        t.update(ref, Object.assign({ seanceInfo: out.next, updatedAt: nowIso() }, out.extra || {}));
+        return out.next;
+      });
+      const studentTxt = 'Mission « ' + clip(m.form && m.form.theme, 60) + ' » : ';
+
+      if (action === 'seancePropose') {
+        needRole('analyst');
+        const raw = Array.isArray(body.slots) ? body.slots.slice(0, 3) : [];
+        const slots = [...new Set(raw.map((x) => { const d = new Date(String(x)); return isNaN(d) ? null : d.toISOString(); }).filter(Boolean))].sort();
+        if (!slots.length) throw fail(400, 'Proposez de 1 à 3 créneaux valides.');
+        const now = Date.now();
+        if (slots.some((x) => Date.parse(x) < now + HOUR || Date.parse(x) > now + 45 * 24 * HOUR)) throw fail(400, 'Chaque créneau doit être dans plus d’une heure et dans les 45 jours.');
+        const next = await mutate((cur) => ({ next: Object.assign({}, cur, { status: 'proposee', slots, chosen: null, proposedAt: nowIso() }) }));
+        await notify(m.uid, id, studentTxt + 'des créneaux sont proposés pour votre séance de 20 à 30 minutes. Ouvrez « Mes missions » pour en choisir un.');
+        return reply(200, sview(next, true));
+      }
+      if (action === 'seanceChoose') {
+        needRole('owner');
+        const idx = parseInt(body.index, 10);
+        const next = await mutate((cur) => {
+          if (cur.status !== 'proposee') throw fail(409, 'Aucun créneau à choisir pour le moment.');
+          const chosen = (cur.slots || [])[idx];
+          if (!chosen) throw fail(400, 'Créneau invalide.');
+          if (Date.parse(chosen) < Date.now() + HOUR) throw fail(409, 'Ce créneau est trop proche ou dépassé : demandez de nouveaux créneaux dans le fil.');
+          return { next: Object.assign({}, cur, { status: 'confirmee', chosen, confirmedAt: nowIso() }) };
+        });
+        if (m.analystUid) await notify(m.analystUid, id, 'Séance confirmée par l’étudiant : ajoutez le lien de la séance.');
+        return reply(200, sview(next, true));
+      }
+      if (action === 'seanceLink') {
+        needRole('analyst');
+        let u; try { u = new URL(String(body.url || '').trim()); } catch (_e) { throw fail(400, 'Lien invalide.'); }
+        const hosts = String(process.env.SEANCE_LINK_HOSTS || 'meet.google.com,meet.jit.si,8x8.vc,zoom.us,teams.microsoft.com,teams.live.com').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
+        const hn = u.hostname.toLowerCase();
+        if (u.protocol !== 'https:' || u.username || u.password || u.href.length > 300 || !hosts.some((h) => hn === h || hn.endsWith('.' + h))) {
+          throw fail(400, 'Lien non autorisé : utilisez un lien Google Meet, Jitsi, Zoom ou Teams (https).');
+        }
+        const url = u.href;
+        const next = await mutate((cur) => {
+          if (cur.status !== 'confirmee') throw fail(409, 'Le lien se dépose une fois le créneau confirmé par l’étudiant.');
+          return { next: Object.assign({}, cur, { link: url, linkAt: nowIso() }) };
+        });
+        await notify(m.uid, id, studentTxt + 'le lien de votre séance est disponible dans « Mes missions ».');
+        return reply(200, sview(next, true));
+      }
+      if (action === 'seanceReport') {
+        needRole('owner');
+        const next = await mutate((cur) => {
+          if (!['proposee', 'confirmee'].includes(cur.status)) throw fail(409, 'Aucune séance à reporter.');
+          if ((cur.reports || 0) >= 1) throw fail(409, 'Le report a déjà été utilisé : la séance ne peut plus être reportée.');
+          if (cur.status === 'confirmee' && cur.chosen && Date.parse(cur.chosen) - Date.now() < 2 * HOUR) throw fail(409, 'Trop tard pour reporter : prévenez l’analyste dans le fil.');
+          return { next: { status: 'a_replanifier', reports: (cur.reports || 0) + 1, slots: [], chosen: null, link: '', reportedAt: nowIso() } };
+        });
+        if (m.analystUid) await notify(m.analystUid, id, 'L’étudiant demande le report (unique) de la séance : proposez de nouveaux créneaux.');
+        return reply(200, sview(next, true));
+      }
+      if (action === 'seanceAbsent') {
+        needRole('analyst');
+        const next = await mutate((cur) => {
+          if (cur.status !== 'confirmee' || !cur.chosen) throw fail(409, 'Aucune séance confirmée.');
+          if (Date.now() < Date.parse(cur.chosen) + 10 * 60 * 1000) throw fail(409, 'L’absence ne peut être constatée que 10 minutes après l’heure prévue.');
+          const reports = (cur.reports || 0) + 1;
+          return { next: reports > 1
+            ? Object.assign({}, cur, { status: 'perdue', reports, absentAt: nowIso(), link: '' })
+            : { status: 'a_replanifier', reports, slots: [], chosen: null, link: '', absentAt: nowIso() } };
+        });
+        await notify(m.uid, id, studentTxt + (next.status === 'perdue'
+          ? 'vous étiez absent(e) à la séance, qui est désormais considérée comme utilisée.'
+          : 'vous étiez absent(e) à la séance : elle est reportée une seule fois, de nouveaux créneaux vont être proposés.'));
+        return reply(200, sview(next, true));
+      }
+      if (action === 'seanceDone') {
+        needRole('analyst');
+        const summary = clip(body.summary, 2000);
+        if (summary.length < 30) throw fail(400, 'Résumé trop court : indiquez les points clés et les corrections demandées (30 caractères minimum).');
+        if (M.looksLikeContactOrMoney(summary)) {
+          await alertCharte(id, uid, 'analyst', summary, 'séance');
+          throw fail(400, 'Rappel de la charte : pas de numéro, d’e-mail, de messagerie externe ni d’argent dans le résumé.', 'charte');
+        }
+        const next = await mutate((cur, t) => {
+          if (cur.status !== 'confirmee' || !cur.chosen) throw fail(409, 'Aucune séance confirmée.');
+          if (Date.now() < Date.parse(cur.chosen) - 15 * 60 * 1000) throw fail(409, 'La séance n’a pas encore eu lieu.');
+          t.set(ref.collection('messages').doc(), { from: 'analyst', uid, text: 'Résumé de la séance : ' + summary, at: nowIso() });
+          return { next: Object.assign({}, cur, { status: 'realisee', doneAt: nowIso(), summaryAt: nowIso() }), extra: { lastMessageAt: nowIso(), lastMessageFrom: role } };
+        });
+        await notify(m.uid, id, studentTxt + 'la séance est terminée ; le résumé est dans le fil de discussion.');
+        return reply(200, sview(next, true));
+      }
     }
 
     // ═════════════════ ANALYSTE / ADMIN ═════════════════

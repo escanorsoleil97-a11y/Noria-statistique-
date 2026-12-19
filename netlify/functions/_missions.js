@@ -19,7 +19,7 @@ const PACKS = Object.freeze({
   }),
   memoire: Object.freeze({
     label: 'Mémoire', prixFCFA: 22000, maxVariables: 20, tests: 3, revisions: 1, relances: 1, seance: true,
-    resume: 'Collecte + Analyse + 1 séance de 30 minutes',
+    resume: 'Collecte + Analyse + 1 séance de 20 à 30 minutes',
     collecte: true, analyse: true,
   }),
 });
@@ -80,3 +80,14 @@ module.exports = {
   PACKS, REMISE_FORFAIT, STATUTS, CHARTE, CHARTE_VERSION, SUPPLEMENT_10_VARIABLES, MAX_VARIABLES_FORM,
   priceFor, supplementFor, looksLikeContactOrMoney,
 };
+
+// AJOUT — Séance de 20 à 30 minutes (pack Mémoire) : règles affichées à l'étudiant et à l'analyste.
+module.exports.SEANCE_DUREE_MIN = 20;
+module.exports.SEANCE_DUREE_MAX = 30;
+module.exports.SEANCE_REGLES = Object.freeze([
+  'Une seule séance de 20 à 30 minutes, incluse dans le pack Mémoire.',
+  'Format : audio avec partage d’écran ; la vidéo est facultative.',
+  'Le lien est fourni par Noria dans cet espace : aucun numéro de téléphone n’est échangé.',
+  'Aucun enregistrement sans l’accord des deux parties ; un résumé écrit est déposé dans le fil après la séance.',
+  'Un seul report est possible. En cas de nouvelle absence, la séance est considérée comme utilisée.',
+]);
