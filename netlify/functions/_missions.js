@@ -18,8 +18,8 @@ const PACKS = Object.freeze({
     collecte: false, analyse: true,
   }),
   memoire: Object.freeze({
-    label: 'Mémoire', prixFCFA: 22000, maxVariables: 20, tests: 3, revisions: 1, relances: 1, seance: true,
-    resume: 'Collecte + Analyse + 1 séance de 20 à 30 minutes',
+    label: 'Mémoire', prixFCFA: 22000, maxVariables: 20, tests: 3, revisions: 1, relances: 1, seance: false,
+    resume: 'Collecte + Analyse',
     collecte: true, analyse: true,
   }),
 });
@@ -47,7 +47,7 @@ const STATUTS = Object.freeze({
 const CHARTE_VERSION = '2026-12';
 const CHARTE = Object.freeze([
   'Je ne remets aucun argent ni cadeau à l’analyste : tout paiement passe par Noria.',
-  'Je ne cherche pas à contacter l’analyste en dehors de Noria, sauf pendant la séance organisée par Noria.',
+  'Je ne cherche pas à contacter l’analyste en dehors de Noria.',
   'Les données fournies sont réelles et anonymisées ; je n’attends aucune donnée inventée.',
   'Je comprends que la discussion, la conclusion et les recommandations sont des projets à adapter ; je reste responsable de mon travail.',
   'Je donne mes objectifs et mes sources ; l’analyste ne cite aucune référence qu’il n’a pas vérifiée.',
