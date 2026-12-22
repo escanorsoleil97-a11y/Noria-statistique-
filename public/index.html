@@ -5872,13 +5872,58 @@ body.noria-guided-active #nav-section-etudiant,body.noria-guided-active #nav-sec
     }
   };
   ['missionsPost','missionsAttach'].forEach(function(n){var f=window[n];if(!f)return;window[n]=async function(id){sending[id]=true;try{return await f.apply(this,arguments)}finally{sending[id]=false}}});
-  setInterval(function(){
-    if(document.visibilityState!=='visible')return;
-    [].slice.call(document.querySelectorAll('[id^="mis-msgs-"]')).forEach(function(l){
-      var id=l.id.slice(9);if(l.offsetParent===null||sending[id])return;
-      window.missionsThread(id,!!l.closest('#mis-team'));
+})();
+</script>
+<script>
+(function(){
+  // Messages non lus : pastille comme sur WhatsApp, mise à jour sans rien toucher.
+  var counts={owner:{},team:{}},last=0,busy=false,has=true,touched=Date.now(),seen={};
+  function openThreads(){return [].slice.call(document.querySelectorAll('[id^="mis-msgs-"]')).filter(function(l){return l.offsetParent!==null})}
+  // Fréquence : 20 s si une discussion est ouverte, 60 s sinon, 5 min si personne ne touche l'écran, 30 min sans mission.
+  function every(){var idle=Date.now()-touched>3e5;if(openThreads().length)return idle?6e4:2e4;if(!has)return 18e5;return idle?3e5:6e4}
+  function badge(el,n){
+    if(!el)return;var b=el.querySelector(':scope > .mis-badge');
+    if(!n){if(b)b.remove();return}
+    if(!b){b=document.createElement('span');b.className='mis-badge';b.style.cssText='display:inline-block;min-width:18px;padding:0 5px;margin-left:6px;border-radius:9px;background:#ef4444;color:#fff;font:700 11px/18px sans-serif;text-align:center';el.appendChild(b)}
+    var t=n>99?'99+':String(n);if(b.textContent!==t)b.textContent=t;
+  }
+  function paint(){
+    var total=0,seen={};
+    ['owner','team'].forEach(function(k){Object.keys(counts[k]).forEach(function(id){total+=counts[k][id]})});
+    [].slice.call(document.querySelectorAll('button[onclick*="missionsThread("],button[onclick*="equipeToggleThread("]')).forEach(function(btn){
+      if(btn.closest('[id^="mis-thread-"]'))return;
+      var o=btn.getAttribute('onclick'),id=(o.match(/\('([^']+)'/)||[])[1];if(!id)return;
+      badge(btn,counts[o.indexOf('equipeToggle')>=0?'team':'owner'][id]||0);
     });
-  },15000);
+    [].slice.call(document.querySelectorAll('.nav-item[data-vis="missions"],.sa-choice-card[data-vis="missions"],.ns-tool-card[data-vis="coach"]')).forEach(function(el){badge(el,total)});
+    var title=document.title.replace(/^\(\d+\+?\) /,''),next=total?'('+total+') '+title:title;if(document.title!==next)document.title=next;
+  }
+  async function poll(){
+    var u=window.auth&&window.auth.currentUser;
+    if(!u){counts={owner:{},team:{}};return paint()}
+    if(busy||document.visibilityState!=='visible'||Date.now()-last<19000)return;
+    busy=true;last=Date.now();
+    try{
+      var token=await u.getIdToken();
+      var r=await fetch('/.netlify/functions/missions',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({action:'unread'})});
+      var d=await r.json();if(r.ok&&d.ok){
+        counts={owner:d.owner||{},team:d.team||{}};has=d.has!==false;paint();
+        // Une discussion ouverte n'est rechargée que s'il y a vraiment du nouveau.
+        openThreads().forEach(function(l){var id=l.id.slice(9),team=!!l.closest('#mis-team'),k=team?'team':'owner',n=counts[k][id]||0;
+          if(n&&seen[k+id]!==n){seen[k+id]=n;window.missionsThread(id,team)}else if(!n)delete seen[k+id]});
+      }
+    }catch(e){}finally{busy=false}
+  }
+  // Un fil ouvert est lu : sa pastille disparaît tout de suite.
+  var base=window.missionsThread;
+  if(base)window.missionsThread=async function(id,team){var r=await base.apply(this,arguments);var el=document.getElementById('mis-msgs-'+id);if(el&&el.offsetParent!==null){delete counts[el.closest('#mis-team')?'team':'owner'][id];paint()}return r};
+  setInterval(function(){paint();if(Date.now()-last>=every())poll()},3000);
+  ['pointerdown','keydown'].forEach(function(e){document.addEventListener(e,function(ev){
+    var back=Date.now()-touched>3e5;touched=Date.now();
+    var mis=ev.target.closest&&ev.target.closest('[data-vis="missions"],[id^="mis-"]');
+    if(mis&&e==='pointerdown'){has=true}if(back)poll();
+  },true)});
+  document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible')poll()});
 })();
 </script>
 <script id="missions-autoopen">(function(){if(!/[?&]missions=1/.test(location.search))return;var n=0;(function t(){if(++n>120)return;var ok=window.auth&&window.auth.currentUser&&typeof window.enterSpace==="function"&&typeof window.openEtudiantTool==="function";if(!ok)return setTimeout(t,250);try{window.enterSpace("etudiant");window.openEtudiantTool("missions")}catch(e){console.warn("[missions]",e)}})()})();</script>
