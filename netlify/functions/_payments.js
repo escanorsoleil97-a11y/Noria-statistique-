@@ -692,6 +692,18 @@ async function fulfill(db, ref, tx, { by = 'easytransact', paidAmount, override 
       paymentRef: ref, montantAttendu: it.amount, montantVerifie: providerAmount,
       nbComptes: it.nbComptes || null, processedAt: iso, by,
     });
+    // Liste lisible des personnes qui ont payé (consultable dans la console Firebase).
+    const quand = new Date(now);
+    t.set(db.collection('clients_payants').doc(ref), {
+      gmail: u.email || it.email || '',
+      uid: it.uid,
+      date: quand.toLocaleDateString('fr-FR', { timeZone: 'Africa/Douala', day: '2-digit', month: '2-digit', year: 'numeric' }),
+      heure: quand.toLocaleTimeString('fr-FR', { timeZone: 'Africa/Douala', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }),
+      paidAt: iso,
+      montantFCFA: providerAmount != null ? providerAmount : it.amount,
+      produit: it.product, forfait: it.plan || null,
+      reference: ref, validePar: by,
+    });
     return { already: false, it: Object.assign({}, it, { status: 'paid', paidAt: iso, grant, providerAmount }), alerts };
   });
 

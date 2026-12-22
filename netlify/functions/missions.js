@@ -173,14 +173,17 @@ async function responseCount(qid) {
   } catch (e) { return null; }
 }
 
-function signedUpload(folder, publicId) {
+function signedUpload(folder, baseId, fileName) {
+  // Fichiers « raw » : Cloudinary n'ajoute pas l'extension lui-même, elle doit faire partie du public_id.
+  const ext = String(fileName || '').split('.').pop().toLowerCase();
+  const publicId = /\.[a-z0-9]{2,5}$/i.test(String(fileName || '')) && CHAT_EXT.concat('mp4', 'mov', 'webm').includes(ext) ? baseId + '.' + ext : baseId;
   const timestamp = Math.floor(Date.now() / 1000);
   const params = { folder, public_id: publicId, timestamp, type: 'authenticated' };
   const signature = CLOUDINARY.utils.api_sign_request(params, process.env.CLOUDINARY_API_SECRET);
   return { cloudName: process.env.CLOUDINARY_CLOUD_NAME, apiKey: process.env.CLOUDINARY_API_KEY, timestamp, folder, publicId, type: 'authenticated', signature };
 }
 function privateUrl(file) {
-  return CLOUDINARY.url(file.publicId, { resource_type: file.resourceType || 'raw', type: 'authenticated', sign_url: true, secure: true, attachment: true, expires_at: Math.floor(Date.now() / 1000) + 600, format: file.format || undefined });
+  return CLOUDINARY.url(file.publicId, { resource_type: file.resourceType || 'raw', type: 'authenticated', sign_url: true, secure: true, attachment: true, expires_at: Math.floor(Date.now() / 1000) + 600 });
 }
 // Le fichier envoyé doit se trouver dans le dossier attendu (empêche de pointer vers le fichier d'un autre).
 // Alias stable et anonyme d'un étudiant pour l'espace équipe (aucune identité, aucun e-mail).
@@ -188,7 +191,7 @@ function studentAlias(uid) { return 'Étudiant ' + require('crypto').createHash(
 const CHAT_EXT = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'csv', 'ppt', 'pptx', 'txt', 'png', 'jpg', 'jpeg'];
 const DONE_STATUSES = ['livree', 'cloturee'];
 const ACTIVE_STATUSES = ['formulaire_recu', 'assignee', 'en_cours', 'collecte', 'revision'];
-function fileInFolder(publicId, folder) { return typeof publicId === 'string' && publicId.startsWith(folder + '/') && /^[A-Za-z0-9_\-\/]+$/.test(publicId); }
+function fileInFolder(publicId, folder) { return typeof publicId === 'string' && publicId.startsWith(folder + '/') && /^[A-Za-z0-9_\-\/]+(\.[a-z0-9]{2,5})?$/.test(publicId); }
 
 exports.handler = async (event) => {
   let origin;
@@ -280,7 +283,7 @@ exports.handler = async (event) => {
       const { id, m } = await loadMission(body.id);
       if (m.uid !== uid) throw fail(403, 'Accès refusé.');
       if (m.status !== 'payee') throw fail(409, 'Le fichier se joint après le paiement, avant l’envoi du formulaire.');
-      return reply(200, { ok: true, ...signedUpload('missionsIn/' + id, 'in_' + Date.now()) });
+      return reply(200, { ok: true, ...signedUpload('missionsIn/' + id, 'in_' + Date.now(), body.name) });
     }
 
     if (action === 'submitForm') {
@@ -343,7 +346,7 @@ exports.handler = async (event) => {
       if (!threadOpen) throw fail(409, 'Le fil de discussion n’est pas ouvert pour cette mission.');
       if (action === 'signMessageFile') {
         if (!(await sec.rateLimitDurable('msgfile:' + uid, { limit: 10, windowMs: 10 * 60 * 1000 }))) throw fail(429, 'Trop d’envois de fichiers, patientez.');
-        return reply(200, { ok: true, ...signedUpload('missionsChat/' + id, 'c_' + Date.now() + '_' + require('crypto').randomBytes(3).toString('hex')) });
+        return reply(200, { ok: true, ...signedUpload('missionsChat/' + id, 'c_' + Date.now() + '_' + require('crypto').randomBytes(3).toString('hex'), body.name) });
       }
       const text = clip(body.text, 2000);
       let file = null;
@@ -661,7 +664,7 @@ exports.handler = async (event) => {
       }
 
       if (action === 'signDeliverable') {
-        return reply(200, { ok: true, ...signedUpload('missionsOut/' + id, 'out_' + Date.now()) });
+        return reply(200, { ok: true, ...signedUpload('missionsOut/' + id, 'out_' + Date.now(), body.name) });
       }
 
       if (action === 'addDeliverable') {
