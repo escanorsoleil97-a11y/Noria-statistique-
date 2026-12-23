@@ -193,7 +193,18 @@ const DONE_STATUSES = ['livree', 'cloturee'];
 const ACTIVE_STATUSES = ['formulaire_recu', 'assignee', 'en_cours', 'collecte', 'revision'];
 function fileInFolder(publicId, folder) { return typeof publicId === 'string' && publicId.startsWith(folder + '/') && /^[A-Za-z0-9_\-\/]+(\.[a-z0-9]{2,5})?$/.test(publicId); }
 
-const ANALYST_CACHE = new Map(); // évite une lecture à chaque vérification
+// AJOUT — Validation manuelle d'un paiement (administrateur uniquement).
+// Éligible : « en attente de paiement », ou statut mal saisi sur une mission qui n'a pas encore avancé.
+function paiementAValider(m) {
+  const st = m.status;
+  if (st === 'attente_paiement') return true;
+  if (Object.prototype.hasOwnProperty.call(M.STATUTS, st)) return false;
+  if (m.analystUid || m.submittedAt || m.form || (m.deliverables || []).length) return false;
+  const net = String(st || '').normalize('NFD').toLowerCase().replace(/[^a-z]/g, '');
+  return !/annul|rembours|refus|clotur|livr|cancel|refund/.test(net);
+}
+
+
 exports.handler = async (event) => {
   let origin;
   try { origin = sec.assertOrigin(event); }
@@ -209,23 +220,6 @@ exports.handler = async (event) => {
     const uid = decoded.uid;
     const body = sec.body(event, 60000);
     const action = String(body.action || '');
-    // Pastilles de messages non lus : chemin volontairement léger (aucune écriture, lectures minimales).
-    if (action === 'unread') {
-      if (!sec.rateLimit('unread:' + uid, { limit: 12, windowMs: 60000 })) return reply(429, { ok: false, error: 'Trop de requêtes, patientez.' });
-      const owner = {}, team = {};
-      const mine = (await db.collection(COLL).where('uid', '==', uid).limit(30).get()).docs;
-      mine.forEach((d) => { const n = d.data().unreadOwner || 0; if (n > 0) owner[d.id] = n; });
-      const isAdm = sec.isAdmin(decoded);
-      let cached = ANALYST_CACHE.get(uid);
-      if (!cached || Date.now() - cached.at > 10 * 60 * 1000) { cached = { ok: isAdm || (await isAnalyst(decoded)), at: Date.now() }; ANALYST_CACHE.set(uid, cached); }
-      if (cached.ok) {
-        (await db.collection(COLL).where('unreadAnalyst', '>', 0).limit(100).get()).docs.forEach((d) => {
-          const x = d.data(); if (isAdm || x.analystUid === uid) team[d.id] = x.unreadAnalyst;
-        });
-      }
-      return reply(200, { ok: true, owner, team, has: cached.ok || mine.length > 0 });
-    }
-
     if (!(await sec.rateLimitDurable('mis:' + uid, { limit: 60, windowMs: 60000 }))) return reply(429, { ok: false, error: 'Trop de requêtes, patientez.' });
 
     const userSnap = await db.collection('users').doc(uid).get();
@@ -346,9 +340,6 @@ exports.handler = async (event) => {
       if (!role) throw fail(403, 'Accès refusé.');
       const threadOpen = !['attente_paiement', 'payee', 'cloturee'].includes(m.status);
       if (action === 'messages') {
-        // Ouvrir le fil vaut lecture (un administrateur ne vide pas le compteur d'un autre analyste).
-        const unreadKey = role === 'owner' ? 'unreadOwner' : (!m.analystUid || m.analystUid === uid ? 'unreadAnalyst' : null);
-        if (unreadKey && m[unreadKey] > 0) await ref.update({ [unreadKey]: 0 });
         const s = await ref.collection('messages').limit(400).get();
         const items = s.docs.sort((x, y) => String(x.data().at).localeCompare(String(y.data().at))).map((d) => {
           const x = d.data();
@@ -386,7 +377,7 @@ exports.handler = async (event) => {
       if (text && M.looksLikeContactOrMoney(text)) throw fail(400, 'Rappel de la charte : pas de numéro, d’e-mail, de messagerie externe ni d’argent dans le fil. Tout passe par Noria.', 'charte');
       if (!(await sec.rateLimitDurable('msg:' + uid, { limit: 20, windowMs: 60000 }))) throw fail(429, 'Trop de messages, patientez.');
       await ref.collection('messages').add(Object.assign({ from: role === 'owner' ? 'student' : 'analyst', uid, text, at: nowIso() }, file ? { file } : {}));
-      await ref.update({ lastMessageAt: nowIso(), lastMessageFrom: role, [role === 'owner' ? 'unreadAnalyst' : 'unreadOwner']: admin.firestore.FieldValue.increment(1) });
+      await ref.update({ lastMessageAt: nowIso(), lastMessageFrom: role });
       if (role === 'owner') { if (m.analystUid) await notify(m.analystUid, id, 'Nouveau message d’un étudiant sur une mission.'); }
       else await notify(m.uid, id, 'Nouveau message de l’équipe sur votre mission « ' + clip(m.form && m.form.theme, 60) + ' ».');
       return reply(200, { ok: true });
@@ -723,7 +714,7 @@ exports.handler = async (event) => {
     }
 
     // ═════════════════ ADMIN ═════════════════
-    if (['setAnalyst', 'listAnalysts', 'listAll', 'close', 'getConfig', 'setConfig'].includes(action)) {
+    if (['setAnalyst', 'listAnalysts', 'listAll', 'close', 'getConfig', 'setConfig', 'listPaymentPending', 'validatePayment'].includes(action)) {
       if (!sec.isAdmin(decoded)) throw fail(403, 'Accès administrateur requis.');
       if (action === 'setAnalyst') {
         let a = sec.safeId(body.uid, 128);
@@ -763,6 +754,38 @@ exports.handler = async (event) => {
             analystUid: m.analystUid || null, options: (m.form && m.form.options) || null,
           };
         }) });
+      }
+      if (action === 'listPaymentPending') {
+        const s = await db.collection(COLL).limit(1000).get();
+        const docs = s.docs.filter((d) => paiementAValider(d.data()))
+          .sort((x, y) => String(y.data().createdAt || '').localeCompare(String(x.data().createdAt || '')));
+        const emails = await emailsOf(docs.map((d) => d.data().uid));
+        return reply(200, { ok: true, items: docs.map((d) => {
+          const m = d.data();
+          return {
+            id: d.id, packLabel: (M.PACKS[m.pack] || {}).label || m.pack, prix: m.prix || 0, email: emails[m.uid] || m.uid || '',
+            createdAt: m.createdAt || '', status: String(m.status || ''), malSaisi: m.status !== 'attente_paiement',
+          };
+        }) });
+      }
+      if (action === 'validatePayment') {
+        const id = sec.safeId(body.id, 100);
+        if (!id) throw fail(400, 'Mission invalide.');
+        const ref = db.collection(COLL).doc(id);
+        const m = await db.runTransaction(async (t) => {
+          const snap = await t.get(ref);
+          if (!snap.exists) throw fail(404, 'Mission introuvable.');
+          const cur = snap.data();
+          if (!paiementAValider(cur)) throw fail(409, 'Cette mission est déjà payée ou a déjà avancé.');
+          const iso = nowIso();
+          t.update(ref, {
+            status: 'payee', paidAt: cur.paidAt || iso, updatedAt: iso,
+            manualPayment: { by: uid, email: decoded.email || '', at: iso, previousStatus: String(cur.status || '') },
+          });
+          return cur;
+        });
+        if (m.uid) await notify(m.uid, id, 'Paiement reçu : ouvrez « Mes missions » pour envoyer votre demande.');
+        return reply(200, { ok: true, status: 'payee' });
       }
       if (action === 'close') {
         const { ref, id, m } = await loadMission(body.id);
