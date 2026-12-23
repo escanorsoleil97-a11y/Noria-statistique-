@@ -1232,7 +1232,7 @@ em, i {
 <link rel="stylesheet" href="/design-system.css?v=2026.12.23.2200">
 <link rel="stylesheet" href="/humanize.css?v=2026.12.23.2200">
 <script src="/humanize.js?v=2026.12.23.1342" defer></script>
-</head>
+<style>#accountMenu .export-dropdown-content{width:min(300px,calc(100vw - 24px));min-width:0!important;box-sizing:border-box}#accountMenu .export-dropdown-content div,#accountMenu .export-dropdown-content span{min-width:0;max-width:100%;overflow-wrap:anywhere}</style></head>
 <body>
 
 
@@ -2519,11 +2519,11 @@ em, i {
     </div>
 
     <div id="tab-settings" class="tab-content"><div class="card" style="max-width:640px;margin:0 auto 18px;">
-<div class="card-title">Couleurs de l’application</div>
+<div class="card-title">Apparence de l’application</div>
 <p id="couleursEtat" style="font-size:.85rem;color:var(--muted);margin-bottom:10px;"></p>
 <button type="button" class="btn btn-secondary" id="btnCouleurs"></button>
 <script>(function(){var d=document.documentElement,b=document.getElementById('btnCouleurs'),t=document.getElementById('couleursEtat');
-function maj(){var p=d.getAttribute('data-couleurs')==='pwa';t.textContent=p?'Couleurs actives : PWA d’origine.':'Couleurs actives : Noria complet (par défaut).';b.textContent=p?'Revenir aux couleurs Noria complet':'Remettre les couleurs d’origine PWA';}
+function maj(){var p=d.getAttribute('data-couleurs')==='pwa';t.textContent=p?'Thème actif : Ivoire, tons crème sobres.':'Thème actif : Azur, tons bleus (par défaut).';b.textContent=p?'Revenir au thème Azur':'Passer au thème Ivoire';}
 b.onclick=function(){var p=d.getAttribute('data-couleurs')!=='pwa';if(p)d.setAttribute('data-couleurs','pwa');else d.removeAttribute('data-couleurs');try{localStorage.setItem('noria_couleurs',p?'pwa':'complet')}catch(e){}maj();};maj();})();</script>
 </div>
   <button class="btn btn-back" onclick="showTab('hub');toggleSidebar(false)">← Retour au Dashboard</button>
