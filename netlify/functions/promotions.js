@@ -77,7 +77,7 @@ exports.handler = async (event) => {
       return out(e.status || 401, { error: 'Authentification requise' }, origin);
     }
     const callerUid = decoded.uid;
-    if (!sec.adminUids().has(callerUid)) {
+    if (!sec.isAdmin(decoded)) {
       return out(403, { error: 'Accès refusé' }, origin);
     }
     const callerSnap = await db.collection('users').doc(callerUid).get();

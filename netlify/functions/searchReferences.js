@@ -69,48 +69,21 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
     return { statusCode: 400, headers, body: JSON.stringify({ error: 'Thème ou références manuelles requis' }) };
   }
 
-  // ── 2. Déduction des chimis (même logique transactionnelle que useAICredit) ─
-  const FREE_MONTHLY_CREDITS = 10;
-  const MS_30_DAYS = 30 * 24 * 60 * 60 * 1000;
-  const userRef = db.collection('users').doc(uid);
-  let creditsRestants;
-  try {
-    const result = await db.runTransaction(async (tx) => {
-      const snap = await tx.get(userRef);
-      if (!snap.exists) throw new Error('Utilisateur introuvable');
-      const data = snap.data();
-      let credits = data.credits ?? 0;
-      const now = Date.now();
-
-      if (data.plan && data.plan !== 'gratuit' && data.planExpiry) {
-        const expiry = new Date(data.planExpiry).getTime();
-        if (expiry < now) {
-          tx.update(userRef, { plan: 'gratuit', planExpiry: null });
-          throw new Error('PLAN_EXPIRED');
-        }
-      }
-      if (data.plan === 'gratuit' || !data.plan) {
-        const lastRenew = data.lastFreeCreditAt ? new Date(data.lastFreeCreditAt).getTime() : 0;
-        if (now - lastRenew >= MS_30_DAYS) {
-          credits = FREE_MONTHLY_CREDITS;
-          tx.update(userRef, { credits, lastFreeCreditAt: new Date().toISOString() });
-        }
-      }
-      if (credits < REFERENCE_SEARCH_COST) throw new Error(`INSUFFICIENT:${credits}`);
-      tx.update(userRef, { credits: admin.firestore.FieldValue.increment(-REFERENCE_SEARCH_COST) });
-      return { creditsRestants: credits - REFERENCE_SEARCH_COST };
-    });
-    creditsRestants = result.creditsRestants;
-  } catch (e) {
-    if (e.message === 'PLAN_EXPIRED') {
-      return { statusCode: 402, headers, body: JSON.stringify({ error: 'plan_expired' }) };
-    }
-    if (e.message?.startsWith('INSUFFICIENT:')) {
-      return { statusCode: 402, headers, body: JSON.stringify({ error: 'insufficient', credits: parseInt(e.message.split(':')[1]) }) };
-    }
+  // ── 2. Débit des chimis via le module partagé (lots de chimis, journal, parrainage) ─
+  const _credits = require('./_aiCredits');
+  let dr;
+  try { dr = await _credits.debit(uid, { cost: REFERENCE_SEARCH_COST, actionType: 'search_references', purpose: 'direct' }); }
+  catch (e) {
     console.error('searchReferences credit error:', e);
-    return { statusCode: 500, headers, body: JSON.stringify({ error: e.message }) };
+    return { statusCode: 500, headers, body: JSON.stringify({ error: 'Erreur lors de la vérification des chimis.' }) };
   }
+  if (!dr.ok) {
+    if (dr.code === 'plan_expired') return { statusCode: 402, headers, body: JSON.stringify({ error: 'plan_expired' }) };
+    if (dr.code === 'insufficient') return { statusCode: 402, headers, body: JSON.stringify({ error: 'insufficient', credits: parseInt(dr.credits, 10) || 0 }) };
+    return { statusCode: dr.status >= 400 && dr.status < 500 ? dr.status : 500, headers, body: JSON.stringify({ error: 'Erreur lors de la vérification des chimis.' }) };
+  }
+  const chargeId = dr.chargeId;
+  const creditsRestants = dr.creditsRestants;
 
   // ── 3. Récupération des références ───────────────────────────────────────
   try {
@@ -129,6 +102,7 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
         : (style === 'apa' ? formatAPA(ref, idx) : formatVancouver(ref, idx))
     );
 
+    await _credits.recordResult(uid, chargeId, true, { direct: true });
     return {
       statusCode: 200,
       headers,
@@ -136,7 +110,8 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
     };
   } catch (e) {
     console.error('searchReferences fetch error:', e);
-    return { statusCode: 500, headers, body: JSON.stringify({ error: 'search_failed', message: e.message }) };
+    await _credits.failAndRefund(uid, chargeId, 'search_failed');
+    return { statusCode: 500, headers, body: JSON.stringify({ error: 'search_failed', message: 'La recherche a échoué. Vos chimis ont été remboursés.' }) };
   }
 };
 

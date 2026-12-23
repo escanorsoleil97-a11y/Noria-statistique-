@@ -144,47 +144,25 @@ async function handleRequest(event, allowOrigin) {
   // ── CONSTRUCTION DU PROMPT (server-side, invisible côté client) ────────────
   const prompt = textType === 'discussion' ? buildDiscussionPrompt(body) : buildConclusionPrompt(body);
 
-  // ── CRÉDITS : vérification + déduction ATOMIQUE, liée à cet appel précis ───
+  // ── CRÉDITS : débit ATOMIQUE via le module partagé (essai gratuit à vie inclus, restauré en cas d'échec IA) ──
+  const _credits = require('./_aiCredits');
+  let dr;
   try {
-    const userRef = db.collection('users').doc(uid);
-    await db.runTransaction(async (tx) => {
-      const snap = await tx.get(userRef);
-      if (!snap.exists) throw new Error('USER_NOT_FOUND');
-      const data = snap.data();
-      let credits = data.credits ?? 0;
-      const now = Date.now();
-
-      if (usingFreeTrial) {
-        tx.update(userRef, { academicTextTrialUsed: true, academicTextTrialUsedAt: new Date().toISOString() });
-      }
-
-      if (data.plan && data.plan !== 'gratuit' && data.planExpiry) {
-        const expiry = new Date(data.planExpiry).getTime();
-        if (expiry < now) {
-          tx.update(userRef, { plan: 'gratuit', planExpiry: null });
-          throw new Error('PLAN_EXPIRED');
-        }
-      }
-      if (data.plan === 'gratuit' || !data.plan) {
-        const lastRenew = data.lastFreeCreditAt ? new Date(data.lastFreeCreditAt).getTime() : 0;
-        if (now - lastRenew >= MS_30_DAYS) {
-          credits = FREE_MONTHLY_CREDITS;
-          tx.update(userRef, { credits, lastFreeCreditAt: new Date().toISOString() });
-        }
-      }
-      if (credits < TEXT_COST) throw new Error(`INSUFFICIENT:${credits}`);
-      tx.update(userRef, { credits: admin.firestore.FieldValue.increment(-TEXT_COST) });
+    dr = await _credits.debit(uid, {
+      cost: TEXT_COST, actionType: textType, purpose: 'direct', minPlan: 'standard',
+      allowTrial: true, trialField: 'academicTextTrialUsed', planRequiredStatus: 402,
     });
   } catch (txErr) {
-    if (txErr.message === 'PLAN_EXPIRED') {
-      return { statusCode: 402, headers, body: JSON.stringify({ error: 'plan_expired', message: 'Votre abonnement a expiré.' }) };
-    }
-    if (txErr.message?.startsWith('INSUFFICIENT:')) {
-      const credits = txErr.message.split(':')[1];
-      return { statusCode: 402, headers, body: JSON.stringify({ error: 'insufficient', credits }) };
-    }
+    console.error('generateAcademicText — débit', txErr);
     return { statusCode: 500, headers, body: JSON.stringify({ error: 'Erreur lors de la vérification des chimis.' }) };
   }
+  if (!dr.ok) {
+    if (dr.code === 'plan_expired') return { statusCode: 402, headers, body: JSON.stringify({ error: 'plan_expired', message: 'Votre abonnement a expiré.' }) };
+    if (dr.code === 'insufficient') return { statusCode: 402, headers, body: JSON.stringify({ error: 'insufficient', credits: String(dr.credits) }) };
+    if (dr.code === 'plan_required') return { statusCode: 402, headers, body: JSON.stringify({ error: 'plan_required', message: dr.message }) };
+    return { statusCode: dr.status >= 400 && dr.status < 500 ? dr.status : 500, headers, body: JSON.stringify({ error: 'Erreur lors de la vérification des chimis.' }) };
+  }
+  const chargeId = dr.chargeId;
 
   // ── APPEL IA : cascade identique à l'ancienne (Groq → DeepSeek → Gemini → Cerebras → Mistral → Claude) ──
   const cascade = [
@@ -214,9 +192,7 @@ async function handleRequest(event, allowOrigin) {
   if (!text) {
     // Rembourser les chimis si l'IA a échoué partout — l'utilisateur ne doit
     // pas payer pour un service qui n'a rien produit.
-    try {
-      await db.collection('users').doc(uid).update({ credits: admin.firestore.FieldValue.increment(TEXT_COST) });
-    } catch (refundErr) { /* best-effort */ }
+    await _credits.failAndRefund(uid, chargeId, 'ai_failed');
     // Détail complet (noms des fournisseurs IA inclus) uniquement dans les logs
     // serveur Netlify — jamais renvoyé au client, pour ne pas exposer notre
     // architecture multi-fournisseurs.
@@ -224,6 +200,7 @@ async function handleRequest(event, allowOrigin) {
     return { statusCode: 502, headers, body: JSON.stringify({ error: 'Service de rédaction IA temporairement indisponible. Vos chimis ont été remboursés — réessayez dans un instant.', credits: 'remboursé' }) };
   }
 
+  await _credits.recordResult(uid, chargeId, true, { direct: true });
   return { statusCode: 200, headers, body: JSON.stringify({ text }) };
 }
 

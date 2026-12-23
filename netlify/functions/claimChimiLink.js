@@ -95,7 +95,9 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
       DAILY_EXHAUSTED:  [429, 'La limite quotidienne de cette campagne est atteinte.'],
       USER_NOT_FOUND:  [404, 'Compte introuvable.'],
     };
-    const [code, message] = map[e.message] || [500, e.message];
-    return { statusCode: code, headers, body: JSON.stringify({ error: e.message, message }) };
+    if (!Object.prototype.hasOwnProperty.call(map, e.message)) console.error('claimChimiLink error:', e);
+    const known = Object.prototype.hasOwnProperty.call(map, e.message);
+    const [code, message] = known ? map[e.message] : [500, 'Erreur serveur. Réessayez dans un instant.'];
+    return { statusCode: code, headers, body: JSON.stringify({ error: known ? e.message : 'SERVER_ERROR', message }) };
   }
 };

@@ -3,6 +3,7 @@ const admin=require('firebase-admin');
 if(!admin.apps.length){if(!process.env.FIREBASE_SERVICE_ACCOUNT)throw new Error('FIREBASE_SERVICE_ACCOUNT manquant');admin.initializeApp({credential:admin.credential.cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT))});}
 const db=admin.firestore();
 const sec=require('./_security');
+const {requireSpace,SPACE_OF_INSTANCE}=require('./_qspaces');
 const ipHits=new Map();function rate(ip){const n=Date.now(),a=(ipHits.get(ip)||[]).filter(t=>n-t<60000);if(a.length>=12)return false;a.push(n);ipHits.set(ip,a);return true}
 function headers(origin){return sec.securityHeaders(origin);}
 const out=(s,b,origin)=>({statusCode:s,headers:headers(origin),body:JSON.stringify(b)});
@@ -22,10 +23,11 @@ exports.handler=async e=>{
   if(!rate(ip))return out(429,{error:'Trop de demandes IA'},origin);
   let charged=false, userRef=null, cost=2;
   try{
-    await sec.verifyAppCheck(e); const u=(await sec.verifyAuth(e)).uid;
+    await sec.verifyAppCheck(e); const _dec=await sec.verifyAuth(e);const u=_dec.uid;
     let b;try{b=sec.body(e,40000)}catch(x){return out(x.status||400,{error:x.message},origin)}
     const q=String(b.question||'').trim();if(!q||q.length>5000)return out(400,{error:'Question invalide'},origin);
     const instance=['1','2','3','4'].includes(String(b.instance))?String(b.instance):'1';
+    await requireSpace(db,u,_dec,SPACE_OF_INSTANCE[instance]); // espace payant : vérifié AVANT tout débit de chimis
     userRef=db.collection('users').doc(u);
     await db.runTransaction(async tx=>{const us=await tx.get(userRef);if(!us.exists)throw new Error('Utilisateur introuvable');const d=us.data();const credits=Number(d.credits||0);if(d.plan&&d.plan!=='gratuit'&&d.planExpiry&&new Date(d.planExpiry).getTime()<Date.now())throw new Error('PLAN_EXPIRED');if(credits<cost)throw new Error(`INSUFFICIENT:${credits}`);const now=new Date().toISOString();tx.update(userRef,{credits:admin.firestore.FieldValue.increment(-cost),lastAICallAt:now,totalAiActions:admin.firestore.FieldValue.increment(1)});});
     charged=true;

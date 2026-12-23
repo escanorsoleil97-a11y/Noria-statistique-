@@ -34,17 +34,11 @@ const DEFAULT_MONTHLY_BUDGET = 5000; // chimis, ajustable par l'admin
 function out(statusCode, body) {
   return { statusCode, headers: H, body: JSON.stringify(body) };
 }
-const H = {
-  'Access-Control-Allow-Origin': (process.env.URL || process.env.DEPLOY_URL || 'https://stat-analyse-pro.netlify.app','https://pstat-pro-all.netlify.app').replace(/\/$/, ''),
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-  'Content-Type': 'application/json',
-};
+let H = require('./_security').securityHeaders('');
 
 async function requireAuth(event) {
-  const authHeader = event.headers.authorization || event.headers.Authorization || '';
-  if (!authHeader.startsWith('Bearer ')) throw new Error('AUTH_REQUIRED');
-  return admin.auth().verifyIdToken(authHeader.slice(7), true);
+  try { return await require('./_security').verifyAuth(event); }
+  catch (_) { throw new Error('AUTH_REQUIRED'); }
 }
 
 function isoWeekKey(d) {
@@ -93,7 +87,10 @@ async function reserveBudget(amount, source, uid) {
 }
 
 exports.handler = async (event) => {
-  if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: H, body: '' };
+  const SEC = require('./_security');
+  H = SEC.securityHeaders(SEC.originOf(event));
+  if (event.httpMethod === 'OPTIONS') return SEC.preflight(event);
+  try { SEC.assertOrigin(event); } catch (_) { return out(403, { error: 'Origine non autorisée' }); }
   let body;
   try { body = JSON.parse(event.body || '{}'); } catch { return out(400, { error: 'JSON invalide' }); }
   const action = body.action;
@@ -107,7 +104,7 @@ exports.handler = async (event) => {
 
     if (action === 'publishInfo') {
       const decoded = await requireAuth(event);
-      if (!ADMIN_UIDS.has(decoded.uid)) return out(403, { error: 'Accès admin requis' });
+      if (!require('./_security').isAdmin(decoded)) return out(403, { error: 'Accès admin requis' });
       const title = String(body.title || '').trim().slice(0, 140);
       const text = String(body.text || '').trim().slice(0, 3000);
       if (!title || !text) return out(400, { error: 'Titre et contenu requis' });
@@ -122,7 +119,7 @@ exports.handler = async (event) => {
 
     if (action === 'deleteInfo') {
       const decoded = await requireAuth(event);
-      if (!ADMIN_UIDS.has(decoded.uid)) return out(403, { error: 'Accès admin requis' });
+      if (!require('./_security').isAdmin(decoded)) return out(403, { error: 'Accès admin requis' });
       const id = String(body.id || '');
       if (!id) return out(400, { error: 'id requis' });
       await db.collection('infoPosts').doc(id).delete();
@@ -132,7 +129,7 @@ exports.handler = async (event) => {
     // ── BUDGET MENSUEL — admin seulement ─────────────────────────────────────
     if (action === 'budgetStatus') {
       const decoded = await requireAuth(event);
-      if (!ADMIN_UIDS.has(decoded.uid)) return out(403, { error: 'Accès admin requis' });
+      if (!require('./_security').isAdmin(decoded)) return out(403, { error: 'Accès admin requis' });
       const key = monthKey(new Date());
       const snap = await db.collection('config').doc('chimiBudget').get();
       const data = snap.exists ? snap.data() : {};
@@ -143,7 +140,7 @@ exports.handler = async (event) => {
 
     if (action === 'setBudget') {
       const decoded = await requireAuth(event);
-      if (!ADMIN_UIDS.has(decoded.uid)) return out(403, { error: 'Accès admin requis' });
+      if (!require('./_security').isAdmin(decoded)) return out(403, { error: 'Accès admin requis' });
       const cap = parseInt(body.cap, 10);
       if (!Number.isFinite(cap) || cap < 0) return out(400, { error: 'Plafond invalide' });
       const key = monthKey(new Date());
@@ -187,8 +184,14 @@ exports.handler = async (event) => {
       const week = isoWeekKey(new Date());
       const userRef = db.collection('users').doc(uid);
 
+      // S11 : pas de chimis gratuits sans e-mail vérifié (anti comptes jetables).
+      if (decoded.email_verified !== true) return out(403, { error: 'email_not_verified', message: 'Vérifiez votre adresse e-mail pour réclamer une quête.' });
+
+      // S5 : éligibilité + budget + crédit dans UNE SEULE transaction (plus de budget consommé à vide).
+      const monthK = monthKey(new Date());
+      const budgetRef = db.collection('config').doc('chimiBudget');
       const verdict = await db.runTransaction(async (tx) => {
-        const snap = await tx.get(userRef);
+        const [snap, bSnap] = await Promise.all([tx.get(userRef), tx.get(budgetRef)]);
         if (!snap.exists) throw new Error('USER_NOT_FOUND');
         const data = snap.data();
         const weekLog = Array.isArray(data.weekActionLog) ? data.weekActionLog : [];
@@ -198,28 +201,20 @@ exports.handler = async (event) => {
         const claims = data.questClaims || {};
         const weekClaims = claims[week] || {};
         if (weekClaims[questId]) throw new Error('ALREADY_CLAIMED');
-        return { ok: true };
-      });
-      if (!verdict.ok) return out(400, { error: 'Non éligible' });
-
-      const budget = await reserveBudget(quest.chimis, 'quest_' + questId, uid);
-      if (!budget.ok) {
-        return out(429, { error: 'budget_exhausted', message: 'Quêtes en pause ce mois-ci — le budget chimis gratuit est épuisé. Réessayez le mois prochain.' });
-      }
-
-      await db.runTransaction(async (tx) => {
-        const snap = await tx.get(userRef);
-        const data = snap.data() || {};
-        const claims = data.questClaims || {};
-        const weekClaims = claims[week] || {};
-        if (weekClaims[questId]) return; // déjà réclamée entre-temps, on n'ajoute pas 2x
+        const bData = bSnap.exists ? bSnap.data() : {};
+        const cap = Number.isFinite(bData.capChimis) ? bData.capChimis : DEFAULT_MONTHLY_BUDGET;
+        const spent = bData.monthKey === monthK ? (bData.spent || 0) : 0;
+        if (spent + quest.chimis > cap) return { ok: false, budget: false };
+        tx.set(budgetRef, { capChimis: cap, monthKey: monthK, spent: spent + quest.chimis }, { merge: true });
         weekClaims[questId] = { claimedAt: new Date().toISOString(), chimis: quest.chimis };
         claims[week] = weekClaims;
-        tx.update(userRef, {
-          credits: admin.firestore.FieldValue.increment(quest.chimis),
-          questClaims: claims,
-        });
+        tx.update(userRef, { credits: admin.firestore.FieldValue.increment(quest.chimis), questClaims: claims });
+        return { ok: true };
       });
+      if (!verdict.ok) {
+        return out(429, { error: 'budget_exhausted', message: 'Quêtes en pause ce mois-ci — le budget chimis gratuit est épuisé. Réessayez le mois prochain.' });
+      }
+      try { await db.collection('chimi_ledger').add({ uid, amount: quest.chimis, source: 'quest_' + questId, ts: new Date().toISOString(), monthKey: monthK }); } catch (_) { /* non-bloquant */ }
 
       return out(200, { ok: true, chimis: quest.chimis });
     }
@@ -261,7 +256,7 @@ exports.handler = async (event) => {
     // pour adapter les campagnes (secondaire vs L1-L2 vs mémoire/thèse).
     if (action === 'profilStats') {
       const decoded = await requireAuth(event);
-      if (!ADMIN_UIDS.has(decoded.uid)) return out(403, { error: 'Accès admin requis' });
+      if (!require('./_security').isAdmin(decoded)) return out(403, { error: 'Accès admin requis' });
       const snap = await db.collection('users').get();
       const stats = {}; // profil -> { total, paid }
       const LABELS = { secondaire: '🎓 Secondaire', l1l2: '📘 L1/L2', memoire: '📝 Mémoire/Thèse', autre: '🔎 Autre', non_renseigne: '❔ Non renseigné' };
@@ -288,6 +283,6 @@ exports.handler = async (event) => {
     if (e.message === 'NOT_ELIGIBLE') return out(400, { error: 'Quête non encore complétée' });
     if (e.message === 'ALREADY_CLAIMED') return out(409, { error: 'Quête déjà réclamée cette semaine' });
     console.error('growth.js error:', e);
-    return out(500, { error: e.message });
+    return out(500, { error: 'Erreur serveur. Réessayez dans un instant.' });
   }
 };

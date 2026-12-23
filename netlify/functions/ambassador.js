@@ -60,10 +60,10 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
         return { statusCode: 200, headers, body: JSON.stringify({ ok: true, status: 'closed', nextWave: recruitData.nextWave || null, msg: 'Candidatures fermées pour le moment.' }) };
       }
 
-      const userSnap = await db.collection('users').doc(uid).get();
+      // L'e-mail vient du jeton vérifié, jamais du document `users` (champ libre côté client).
       await db.collection('ambassadors').doc(uid).set({
         user_id: uid,
-        email: userSnap.data()?.email || '',
+        email: String(decoded.email || '').slice(0, 254),
         status: 'pending',
         level: null,
         code: null,
@@ -74,8 +74,13 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
 
     // ── Tracking clic sur un lien ?ref=CODE (dernier clic gagne, géré côté client) ──
     if (action === 'trackClick') {
-      const { code } = body;
-      if (!code) return { statusCode: 400, headers, body: JSON.stringify({ error: 'code requis' }) };
+      const code = typeof body.code === 'string' ? body.code.trim() : '';
+      if (!code || code.length > 40 || !/^[A-Za-z0-9_-]+$/.test(code)) return { statusCode: 400, headers, body: JSON.stringify({ error: 'code requis' }) };
+      // S8 : limite par IP (anti-gonflage des clics) — échec ouvert, jamais bloquant pour un visiteur légitime.
+      const _sec = require('./_security');
+      if (!(await _sec.rateLimitDurable('ambclick_' + _sec.clientIp(event), { limit: 30, windowMs: 3600000 }))) {
+        return { statusCode: 200, headers, body: JSON.stringify({ ok: true, valid: false }) };
+      }
       const ambQuery = await db.collection('ambassadors').where('code', '==', code).limit(1).get();
       if (ambQuery.empty || ambQuery.docs[0].data().status !== 'active') {
         return { statusCode: 200, headers, body: JSON.stringify({ ok: true, valid: false }) };
@@ -103,6 +108,16 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
       const userSnap = await userRef.get();
       if (!userSnap.exists) return { statusCode: 404, headers, body: JSON.stringify({ error: 'Utilisateur introuvable' }) };
 
+      // Seuls les NOUVEAUX comptes peuvent être rattachés : compte créé il y a moins de 48 h
+      // (date fournie par Firebase Auth, non modifiable par le client) et sans forfait payant.
+      // Sans cela, un compte existant pourrait se rattacher à un code complice et générer des commissions.
+      const authUser = await admin.auth().getUser(uid);
+      const createdMs = Date.parse(authUser.metadata && authUser.metadata.creationTime);
+      if (!Number.isFinite(createdMs) || Date.now() - createdMs > 48 * 3600 * 1000
+        || String(userSnap.data().plan || 'gratuit') !== 'gratuit') {
+        return { statusCode: 200, headers, body: JSON.stringify({ ok: true, attached: false, msg: 'Rattachement réservé aux nouveaux comptes.' }) };
+      }
+
       // Blocage : si ambassadorRef est déjà rempli, le compte a déjà été
       // rattaché (à l'inscription) — un ré-attachement ultérieur est refusé,
       // évite le risque de "reparrainage" a posteriori.
@@ -122,7 +137,7 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
       const normEmail = v => String(v || '').trim().toLowerCase();
       const normPhone = v => String(v || '').replace(/[^0-9]/g, '');
       const sameIdentity = ambassadorUid === uid
-        || (normEmail(ambassadorUser.email) && normEmail(ambassadorUser.email) === normEmail(userSnap.data().email))
+        || (normEmail(ambassadorUser.email) && normEmail(ambassadorUser.email) === normEmail(decoded.email || userSnap.data().email))
         || (normPhone(ambassadorUser.phone || ambassadorUser.telephone || ambassadorUser.tel) && normPhone(ambassadorUser.phone || ambassadorUser.telephone || ambassadorUser.tel) === normPhone(userSnap.data().phone || userSnap.data().telephone || userSnap.data().tel));
       if (sameIdentity) {
         return { statusCode: 200, headers, body: JSON.stringify({ ok: true, attached: false, msg: 'Auto-parrainage refusé.' }) };
@@ -213,6 +228,6 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
     return { statusCode: 400, headers, body: JSON.stringify({ error: 'action invalide' }) };
   } catch (e) {
     console.error('ambassador.js error:', e);
-    return { statusCode: 500, headers, body: JSON.stringify({ error: e.message }) };
+    return { statusCode: 500, headers, body: JSON.stringify({ error: 'Erreur serveur. Réessayez dans un instant.' }) };
   }
 };

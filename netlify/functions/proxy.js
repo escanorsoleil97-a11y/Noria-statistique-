@@ -86,7 +86,8 @@ async function handleRequest(event, origin) {
     provider = alt; model = prov.defaultModel(alt);
   }
 
-  const maxTokens = Number.isFinite(parseInt(body.maxTokens, 10)) ? parseInt(body.maxTokens, 10) : undefined;
+  // Plafond serveur (même borne que _aiProviders pour Claude) : le client ne choisit pas librement la taille de sortie facturée.
+  const maxTokens = Number.isFinite(parseInt(body.maxTokens, 10)) ? Math.min(4096, Math.max(256, parseInt(body.maxTokens, 10))) : undefined;
   const cont = body.cont === true;
 
   // ── Jeton de débit OBLIGATOIRE ────────────────────────────────────────────

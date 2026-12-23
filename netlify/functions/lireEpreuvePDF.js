@@ -110,7 +110,7 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
       if (data.plan === 'gratuit' || !data.plan) {
         const lastRenew = data.lastFreeCreditAt ? new Date(data.lastFreeCreditAt).getTime() : 0;
         if (now - lastRenew >= MS_30_DAYS) {
-          credits = FREE_MONTHLY_CREDITS;
+          credits = Math.max(credits, FREE_MONTHLY_CREDITS); // jamais d'écrasement d'un solde supérieur (chimis gagnés ou achetés)
           tx.update(userRef, { credits, lastFreeCreditAt: new Date().toISOString() });
         }
       }
@@ -203,6 +203,6 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
       return { statusCode: 402, headers: jsonHeaders, body: JSON.stringify({ error: 'insufficient', credits }) };
     }
     console.error('lireEpreuvePDF error:', e);
-    return { statusCode: 500, headers: jsonHeaders, body: JSON.stringify({ error: e.message }) };
+    return { statusCode: 500, headers: jsonHeaders, body: JSON.stringify({ error: 'Erreur serveur. Réessayez dans un instant.' }) };
   }
 };

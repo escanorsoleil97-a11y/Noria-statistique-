@@ -6,6 +6,7 @@ if (!admin.apps.length) {
 }
 const db = admin.firestore();
 const sec = require('./_security');
+const { requireSpace } = require('./_qspaces');
 const ALLOWED = new Set(['notes.save','notes.delete','notes.list','notes.importBatch','stats.classe','stats.palmares','stats.evolution','bulletin.eleve','bulletin.classe']);
 const ipHits = new Map();
 function rate(ip){ const now=Date.now(), a=(ipHits.get(ip)||[]).filter(t=>now-t<60000); if(a.length>=90)return false; a.push(now); ipHits.set(ip,a); return true; }
@@ -107,7 +108,7 @@ exports.handler=async(event)=>{
   if(event.httpMethod!=='POST')return out(405,{error:'Méthode non autorisée'},origin);
   const ip=event.headers?.['x-forwarded-for']?.split(',')[0]?.trim()||'unknown';if(!rate(ip))return out(429,{error:'Trop de requêtes, réessayez dans une minute'},origin);
   try{
-    await sec.verifyAppCheck(event); const uid=(await sec.verifyAuth(event)).uid; let body; try{body=sec.body(event,250000)}catch(e){return out(e.status||400,{error:e.message},origin)}
+    await sec.verifyAppCheck(event); const _dec=await sec.verifyAuth(event); const uid=_dec.uid; await requireSpace(db,uid,_dec,'institution'); let body; try{body=sec.body(event,250000)}catch(e){return out(e.status||400,{error:e.message},origin)}
     const action=cleanString(body.action,30); if(!ALLOWED.has(action))return out(400,{error:'Action non autorisée'},origin);
     const filters={classe:cleanString(body.classe,100),trimestre:cleanString(body.trimestre,20),anneeScolaire:cleanString(body.anneeScolaire,20)};
 
@@ -154,5 +155,5 @@ exports.handler=async(event)=>{
       return out(200,{ok:true,items:moyennes.map((m,i)=>({rang:i+1,...m}))},origin);
     }
     return out(400,{error:'Requête invalide'},origin);
-  }catch(e){console.error('[bulletins]',e);return out(e.status||500,{error:e.message||'Erreur serveur'},origin);}
+  }catch(e){console.error('[bulletins]',e);const _pe=sec.publicError(e);return out(_pe.status,{error:_pe.message},origin);}
 };

@@ -15,6 +15,9 @@
     "firebase:login": "npx firebase-tools@latest login",
     "rules:deploy": "npx firebase-tools@latest deploy --only firestore:rules --project statanalyse-pro",
     "check:env": "node scripts/check-env.js",
-    "check:legal": "node scripts/check-legal.js"
+    "check:legal": "node scripts/check-legal.js",
+    "test": "node tests/server.test.js && node tests/stats.test.js",
+    "test:server": "node tests/server.test.js",
+    "test:stats": "node tests/stats.test.js"
   }
 }

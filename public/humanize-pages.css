@@ -1,0 +1,58 @@
+/* ══════════════════════════════════════════════════════════════════════════════
+   Noria — pages secondaires (paiement, upgrade, upgrade-groupe, répondre)
+   Même parti pris que humanize.css : papier / encre, serif pour les titres, un seul accent,
+   plus de dégradés ni d'ombres décoratives. Retour arrière : retirer le <link> de chaque page.
+   ══════════════════════════════════════════════════════════════════════════════ */
+:root {
+  --bg: #f7f5f0 !important; --surface: #ffffff !important; --surface2: #f1eee7 !important; --card: #ffffff !important;
+  --border: #e4e0d6 !important; --text: #1f1d1a !important; --muted: #6b665c !important;
+  --accent: #2563eb !important; --accent2: #1d4ed8 !important; --accent-soft: rgba(37, 99, 235, .08) !important;
+  --shadow: none !important;
+  --ok: #2f7d4f !important; --warn: #9a6200 !important; --err: #b42318 !important;
+  --serif: 'Source Serif 4', Georgia, 'Times New Roman', serif;
+}
+html, body { background: var(--bg) !important; color: var(--text) !important; color-scheme: only light; }
+body { font-family: 'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif !important; -webkit-font-smoothing: antialiased; }
+h1, h2, h3, .logo, .q-title, .success-title, .card h3 { font-family: var(--serif) !important; font-weight: 600 !important; letter-spacing: -.005em !important; }
+button, .btn, input, select, textarea { font-family: 'DM Sans', system-ui, sans-serif !important; letter-spacing: 0 !important; }
+.logo span { color: var(--text) !important; font-weight: 500 !important; }
+
+/* Surfaces */
+.card, .q-card, .box, .rules, #instructions { box-shadow: none !important; border-radius: 10px !important; border-color: var(--border) !important; }
+.rules, #instructions, .box { background: var(--surface2) !important; }
+.rules b { color: var(--text) !important; }
+.topbar { background: var(--bg) !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+
+/* Boutons : plein bleu pour l'action, contour neutre sinon */
+button, .btn-primary, a.btn:not(.secondary), #payBtn {
+  background-image: none !important; box-shadow: none !important; border-radius: 8px !important;
+}
+button:not(.secondary):not(.btn-secondary):not([class*="ghost"]), .btn-primary, a.btn:not(.secondary) {
+  background-color: var(--accent) !important; color: #fff !important;
+}
+.btn { border-radius: 8px !important; }
+.btn:not(.btn-primary):not(.secondary) { background: var(--surface) !important; color: var(--text) !important; border-color: var(--border) !important; }
+.btn.secondary { background: var(--surface2) !important; color: var(--text) !important; }
+.scale-btn.selected { background: var(--accent) !important; color: #fff !important; }
+
+/* Champs */
+input[type=text], input[type=number], input[type=date], select, textarea { background: var(--surface) !important; border-color: var(--border) !important; border-radius: 8px !important; }
+.opt-item { background: var(--surface) !important; border-radius: 8px !important; }
+.opt-item.selected { background: var(--accent-soft) !important; }
+.progress-fill { background: var(--accent) !important; }
+.q-meta { background: var(--surface2) !important; color: var(--ds-ink-2, #3d3a34) !important; }
+.q-num { background: var(--surface2) !important; color: var(--muted) !important; border-radius: 6px !important; }
+
+/* Messages d'état : lisibles sur fond clair (les pages upgrade étaient écrites pour un fond sombre) */
+.error, [style*="#f87171"] { color: var(--err) !important; }
+.error-box { background: #fdf1ef !important; color: var(--err) !important; border-radius: 8px !important; }
+.price { color: var(--text) !important; font-family: var(--serif); font-weight: 600 !important; }
+.notice { background: var(--surface2) !important; color: var(--text) !important; border-color: var(--border) !important; }
+
+/* Page paiement : pictogramme d'état au trait, sans emoji */
+.icon { line-height: 0; margin-bottom: 12px !important; }
+.ok .icon { color: var(--ok); } .warn .icon { color: var(--warn); } .err .icon { color: var(--err); }
+.ok h1 { color: var(--ok) !important; } .warn h1 { color: var(--warn) !important; } .err h1 { color: var(--err) !important; }
+.success-icon { background: #e9f3ec !important; color: var(--ok) !important; }
+.spinner { border-color: var(--border) !important; border-top-color: var(--accent) !important; }
+.banner button { background: none !important; color: var(--accent) !important; }

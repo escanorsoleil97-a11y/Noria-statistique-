@@ -92,11 +92,103 @@ function esc(v) {
   return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 
+// ── Habillage « papier » du dashboard (surcouche : retirer ${ADMIN_HUMANIZE} du <head> pour revenir au thème sombre) ──
+const ADMIN_HUMANIZE = String.raw`<style id="hz-admin">
+:root{--ink:#1f1d1a;--muted:#6b665c;--paper:#f7f5f0;--card:#fff;--soft:#f1eee7;--line:#e4e0d6;--accent:#2250b8;--ok:#0f7a55;--bad:#b42318;--warn:#9a5b06;--serif:'Source Serif 4',Georgia,'Times New Roman',serif}
+html body{background:var(--paper)!important;color:var(--ink)!important;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;line-height:1.5}
+h1{font-family:var(--serif);font-size:1.5rem!important;font-weight:600;color:var(--ink)!important;letter-spacing:-.01em}
+.sub{color:var(--muted)!important}
+.scard{background:var(--card)!important;border:1px solid var(--line)!important;border-radius:8px!important;text-align:left!important;padding:16px!important}
+.snum{font-family:var(--serif);font-weight:600!important;color:var(--ink)!important}
+.slbl{color:var(--muted)!important;font-size:.78rem!important}
+.section{color:var(--muted)!important;font-weight:600;letter-spacing:.04em}
+.card{background:var(--card)!important;border:1px solid var(--line)!important;border-radius:8px!important}
+th{color:var(--muted)!important;border-bottom:1px solid var(--line)!important;font-weight:600!important}
+td{border-bottom:1px solid var(--line)!important;color:var(--ink)}
+tr:hover td{background:var(--soft)!important}
+.badge-green{background:rgba(15,122,85,.1)!important;color:var(--ok)!important}
+.badge-red{background:rgba(180,35,24,.1)!important;color:var(--bad)!important}
+.badge-admin{background:var(--soft)!important;color:var(--muted)!important}
+.btn-act{background:var(--card)!important;border:1px solid var(--line)!important;color:var(--ink)!important;border-radius:6px!important;padding:4px 9px!important;font-size:.75rem!important}
+.btn-act:hover{background:var(--soft)!important}
+.btn-green{color:var(--ok)!important}
+.btn-red{color:var(--bad)!important}
+input[type=text],input[type=number],input[type=search],input[type=email],textarea,select,select.filter,.modal-box input[type=text],.modal-box input[type=number]{background:var(--card)!important;border:1px solid var(--line)!important;color:var(--ink)!important;border-radius:6px!important}
+input:focus,select:focus,textarea:focus{outline:2px solid rgba(34,80,184,.35);outline-offset:1px}
+.msg.ok{background:rgba(15,122,85,.08)!important;color:var(--ok)!important;border-left-color:var(--ok)!important}
+.msg.err{background:rgba(180,35,24,.08)!important;color:var(--bad)!important;border-left-color:var(--bad)!important}
+.tabs{gap:4px!important;border-bottom:1px solid var(--line);padding-bottom:0!important;margin-bottom:20px}
+.tab-btn{background:transparent!important;border:0!important;border-bottom:2px solid transparent!important;border-radius:0!important;color:var(--muted)!important;padding:9px 12px!important;font-weight:500;text-decoration:none;margin-bottom:-1px}
+.tab-btn:hover{color:var(--ink)!important;background:var(--soft)!important}
+.tab-btn.active{color:var(--ink)!important;border-bottom-color:var(--accent)!important;background:transparent!important;font-weight:600}
+.modal-overlay{background:rgba(31,29,26,.45)!important}
+.modal-box{background:var(--card)!important;border:1px solid var(--line)!important;box-shadow:0 12px 32px rgba(31,29,26,.18)}
+.modal-box h3{color:var(--ink)!important;font-family:var(--serif)}
+.modal-cancel{background:var(--soft)!important;color:var(--ink)!important}
+.modal-confirm{background:var(--accent)!important;color:#fff!important}
+@media(max-width:600px){.tabs{border-bottom:0!important}.tab-btn{border:1px solid var(--line)!important;border-radius:6px!important;margin:0!important;background:var(--card)!important}.tab-btn.active{border-color:var(--accent)!important;background:#eef2fb!important}}
+#instNbAdmin{flex:1 1 150px;width:auto!important}
+a{color:var(--accent)}
+code{background:var(--soft);padding:1px 5px;border-radius:4px;font-size:.9em}
+/* couleurs en ligne (thème sombre d'origine) → équivalents lisibles sur fond clair */
+[style*="color:#f1f5f9"],[style*="color: #f1f5f9"],[style*="color:#e2e8f0"],[style*="color:#fff;font-weight:600"]{color:var(--ink)!important}
+[style*="color:#94a3b8"],[style*="color: #94a3b8"],[style*="color:#64748b"],[style*="color: #64748b"]{color:var(--muted)!important}
+[style*="color:#10b981"],[style*="color:#34d399"],[style*="color:#22c55e"]{color:var(--ok)!important}
+[style*="color:#f87171"],[style*="color:#ef4444"],[style*="color:#f43f5e"]{color:var(--bad)!important}
+[style*="color:#f59e0b"],[style*="color:#fbbf24"],[style*="color:#f97316"]{color:var(--warn)!important}
+[style*="color:#60a5fa"],[style*="color:#38bdf8"],[style*="color:#22d3ee"]{color:var(--accent)!important}
+[style*="color:#a78bfa"]{color:#5b44b8!important}
+[style*="background:#1e293b"],[style*="background: #1e293b"],[style*="background:#0f172a"]{background:var(--card)!important}
+[style*="background:#334155"],[style*="background:#475569"]{background:var(--soft)!important;color:var(--ink)!important}
+[style*="height:6px"][style*="background:#1e293b"]{background:var(--line)!important}
+[style*="solid #334155"],[style*="solid #1e293b"],[style*="solid #e2e8f0"]{border-color:var(--line)!important}
+[style*="border-bottom:1px solid #334155"]{border-bottom-color:var(--line)!important}
+[style*="background:#f43f5e"]{background:var(--bad)!important;color:#fff!important}
+[style*="background:#7f1d1d"]{background:rgba(180,35,24,.1)!important;color:var(--bad)!important}
+[style*="linear-gradient"]{background:var(--accent)!important;color:#fff!important;box-shadow:none!important}
+[style*="background:rgba(245,158,11"],[style*="background:rgba(96,165,250"]{background:var(--soft)!important}
+</style>
+<script>
+(function(){
+  var LEAD=/^[\s\u2190-\u21FF\u2300-\u23FF\u25A0-\u27BF\u2B00-\u2BFF\uFE0F\u200D\u{1F000}-\u{1FAFF}]+/u;
+  var SEL='.tab-btn,button,h1,h2,h3,h4,.section,.msg,summary,.slbl,option,label,p,span,div,li,strong,b';
+  function firstText(el){var w=document.createTreeWalker(el,NodeFilter.SHOW_TEXT,null),n;while((n=w.nextNode())){if(n.nodeValue&&n.nodeValue.trim())return n}return null}
+  function strip(el){
+    var td=el.closest&&el.closest('td');if(td&&!td.hasAttribute('colspan')&&!el.matches('button,option'))return;if(el.closest&&el.closest('pre,textarea,[contenteditable]'))return;
+    var t=firstText(el);if(!t)return;
+    var v=t.nodeValue,mm=v.match(LEAD);if(!mm||!mm[0].trim())return;var c=v.replace(LEAD,'');if(/^\s/.test(v)&&t.previousSibling)c=' '+c;
+    if(c!==v&&(c.trim()||(el.textContent||'').replace(LEAD,'').trim())){t.nodeValue=c}
+  }
+  function run(root){
+    if(!root||root.nodeType!==1)return;
+    if(root.matches&&root.matches(SEL))strip(root);
+    var l=root.querySelectorAll?root.querySelectorAll(SEL):[];
+    for(var i=0;i<l.length;i++)strip(l[i]);
+  }
+  var q=false,pend=[];
+  function flush(){q=false;var p=pend;pend=[];for(var i=0;i<p.length;i++)run(p[i])}
+  function boot(){
+    run(document.body);
+    new MutationObserver(function(ms){
+      for(var i=0;i<ms.length;i++){
+        var m=ms[i];
+        if(m.type==='childList'){
+          if(m.addedNodes.length)for(var j=0;j<m.addedNodes.length;j++){var n=m.addedNodes[j];pend.push(n.nodeType===3?n.parentNode:n)}
+          else if(m.target)pend.push(m.target);
+        }
+      }
+      if(!q){q=true;requestAnimationFrame(flush)}
+    }).observe(document.body,{childList:true,subtree:true});
+  }
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
+})();
+</script>`;
+
 // ── Générer le HTML du dashboard ─────────────────────────────────────────────
 function buildDashboard(stats, users, uid, alerts, token) {
   const safeToken = JSON.stringify(String(token || '')).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
   const planColors = { gratuit:'#94a3b8', standard:'#60a5fa', professionnel:'#a78bfa', premium:'#fbbf24', institution:'#34d399', centre_sante:'#f97316', ecole:'#22c55e', hopital_district:'#ef4444', pharmacie:'#f59e0b' };
-  const planLabels = { gratuit:'🆓 Gratuit', standard:'🥉 Standard', professionnel:'🥈 Professionnel', premium:'🥇 Premium', institution:'🏛️ Institution', centre_sante:'🏥 Centre de santé', ecole:'🏫 École', hopital_district:'🏥 Hôpital de district', pharmacie:'💊 Pharmacie' };
+  const planLabels = { gratuit:'Gratuit', standard:'Standard', professionnel:'Professionnel', premium:'Premium', institution:'Institution', centre_sante:'Centre de santé', ecole:'École', hopital_district:'Hôpital de district', pharmacie:'Pharmacie' };
 
   const statCards = `
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin-bottom:24px;">
@@ -129,7 +221,7 @@ function buildDashboard(stats, users, uid, alerts, token) {
       ? `<span class="badge-red">Suspendu</span>`
       : `<span class="badge-green">Actif</span>`;
     const adminBadge = u.role ? ` <span class="badge-admin">${esc(u.role)}</span>` : '';
-    return `<tr>
+    return `<tr data-plan="${esc(u.plan||'gratuit')}">
       <td>${esc(u.email||'—')}${adminBadge}</td>
       <td style="color:${planColors[u.plan]||'#fff'};font-weight:600">${esc(planLabels[u.plan]||u.plan||'gratuit')}</td>
       <td style="text-align:center">${u.credits??0}</td>
@@ -143,15 +235,15 @@ function buildDashboard(stats, users, uid, alerts, token) {
               `<option value="${p}"${u.plan===p?' selected':''}>${p}</option>`
             ).join('')}
           </select>
-          <button onclick="addCredits('${esc(u.uid)}')" class="btn-act" title="Ajouter crédits">+💳</button>
+          <button onclick="addCredits('${esc(u.uid)}')" class="btn-act" title="Ajouter crédits">+ Crédits</button>
           <button onclick="genererLienUpgrade('${esc(u.uid)}')" class="btn-act" title="Générer un lien d'upgrade">🔗 Upgrade</button>
           <button onclick="appliquerUpgrade('${esc(u.uid)}')" class="btn-act btn-green" title="Appliquer l'upgrade (après paiement reçu)">✅ Upgrade</button>
           <button onclick="modifierInfosUtilisateur('${esc(u.uid)}')" class="btn-act" title="Modifier les informations utilisateur">✏️ Infos</button>
           ${u.suspended
-            ? `<button onclick="setSuspend('${esc(u.uid)}',false)" class="btn-act btn-green" title="Réactiver">✅</button>`
-            : `<button onclick="setSuspend('${esc(u.uid)}',true)" class="btn-act btn-red" title="Suspendre">🚫</button>`
+            ? `<button onclick="setSuspend('${esc(u.uid)}',false)" class="btn-act btn-green" title="Réactiver">Réactiver</button>`
+            : `<button onclick="setSuspend('${esc(u.uid)}',true)" class="btn-act btn-red" title="Suspendre">Suspendre</button>`
           }
-          ${u.role ? '' : `<button onclick="supprimerCompte('${esc(u.uid)}')" class="btn-act btn-red" title="Supprimer définitivement le compte">🗑️</button>`}
+          ${u.role ? '' : `<button onclick="supprimerCompte('${esc(u.uid)}')" class="btn-act btn-red" title="Supprimer définitivement le compte">Supprimer</button>`}
         </div>
       </td>
     </tr>`;
@@ -210,9 +302,10 @@ function buildDashboard(stats, users, uid, alerts, token) {
       .tab-btn{width:100%;padding:9px 5px;font-size:0.72rem;line-height:1.15;white-space:normal;min-height:38px;display:flex;align-items:center;justify-content:center}
     }
   </style>
+  ${ADMIN_HUMANIZE}
 </head>
 <body>
-  <h1>⚙️ Dashboard Admin</h1>
+  <h1>Tableau de bord</h1>
   <div class="sub">Noria Education — Accès restreint — UID : ${uid}</div>
 
   <div id="inlineModalOverlay" class="modal-overlay" style="display:none">
@@ -227,20 +320,20 @@ function buildDashboard(stats, users, uid, alerts, token) {
   </div>
 
   <div class="tabs">
-    <a href="#pane-stats" class="tab-btn active" data-tab="stats" aria-selected="true" role="button">📊 Statistiques</a>
-    <a href="#pane-users" class="tab-btn" data-tab="users" aria-selected="false" role="button">👥 Utilisateurs</a>
-    <a href="#pane-questionnaires" class="tab-btn" data-tab="questionnaires" aria-selected="false" role="button">📋 Questionnaires</a>
-    <a href="#pane-institutions" class="tab-btn" data-tab="institutions" aria-selected="false" role="button">🏛 Institutions</a>
-    <a href="#pane-payments" class="tab-btn" data-tab="payments" aria-selected="false" role="button">💳 Paiements</a>
-    <a href="#pane-alerts" class="tab-btn" data-tab="alerts" aria-selected="false" role="button">🚨 Alertes${alerts.length ? ` <span style="background:#f43f5e;color:#fff;border-radius:10px;padding:1px 6px;font-size:0.68rem;margin-left:4px;">${alerts.length}</span>` : ''}</a>
-    <a href="#pane-groups" class="tab-btn" data-tab="groups" aria-selected="false" role="button">📦 Campagnes groupe</a>
-    <a href="#pane-ambassadors" class="tab-btn" data-tab="ambassadors" aria-selected="false" role="button">🤝 Ambassadeurs</a>
-    <a href="#pane-promo" class="tab-btn" data-tab="promo" aria-selected="false" role="button">🔥 Promotions</a>
-    <a href="#pane-help" class="tab-btn" data-tab="help" aria-selected="false" role="button">🆘 Aide étudiants</a>
-    <a href="#pane-ranking" class="tab-btn" data-tab="ranking" aria-selected="false" role="button">🏆 Classement</a>
-    <a href="#pane-chimilinks" class="tab-btn" data-tab="chimilinks" aria-selected="false" role="button">⚡ Liens chimi</a>
-    <a href="#pane-infos" class="tab-btn" data-tab="infos" aria-selected="false" role="button">📢 Infos & Budget</a>
-    <a href="#pane-missions" class="tab-btn" data-tab="missions" aria-selected="false" role="button">🧑‍🏫 Missions</a>
+    <a href="#pane-stats" class="tab-btn active" data-tab="stats" aria-selected="true" role="button">Statistiques</a>
+    <a href="#pane-users" class="tab-btn" data-tab="users" aria-selected="false" role="button">Utilisateurs</a>
+    <a href="#pane-questionnaires" class="tab-btn" data-tab="questionnaires" aria-selected="false" role="button">Questionnaires</a>
+    <a href="#pane-institutions" class="tab-btn" data-tab="institutions" aria-selected="false" role="button">Institutions</a>
+    <a href="#pane-payments" class="tab-btn" data-tab="payments" aria-selected="false" role="button">Paiements</a>
+    <a href="#pane-alerts" class="tab-btn" data-tab="alerts" aria-selected="false" role="button">Alertes${alerts.length ? ` <span style="background:#f43f5e;color:#fff;border-radius:10px;padding:1px 6px;font-size:0.68rem;margin-left:4px;">${alerts.length}</span>` : ''}</a>
+    <a href="#pane-groups" class="tab-btn" data-tab="groups" aria-selected="false" role="button">Campagnes groupe</a>
+    <a href="#pane-ambassadors" class="tab-btn" data-tab="ambassadors" aria-selected="false" role="button">Ambassadeurs</a>
+    <a href="#pane-promo" class="tab-btn" data-tab="promo" aria-selected="false" role="button">Promotions</a>
+    <a href="#pane-help" class="tab-btn" data-tab="help" aria-selected="false" role="button">Aide étudiants</a>
+    <a href="#pane-ranking" class="tab-btn" data-tab="ranking" aria-selected="false" role="button">Classement</a>
+    <a href="#pane-chimilinks" class="tab-btn" data-tab="chimilinks" aria-selected="false" role="button">Liens chimi</a>
+    <a href="#pane-infos" class="tab-btn" data-tab="infos" aria-selected="false" role="button">Infos & Budget</a>
+    <a href="#pane-missions" class="tab-btn" data-tab="missions" aria-selected="false" role="button">Missions</a>
   </div>
 
 
@@ -260,7 +353,7 @@ function buildDashboard(stats, users, uid, alerts, token) {
       <p style="color:#64748b;font-size:0.72rem;margin-top:8px">Partagez vos liens avec une source : <code>?src=whatsapp</code>, <code>?src=tiktok</code>, <code>?src=ecole-nom</code>. « non suivi » = inscrits avant la mise en place du suivi ou venus sans lien suivi.</p>
     </div>
     <div style="padding:10px 14px;background:#1e293b;border-radius:8px;font-size:0.75rem;color:#64748b;margin-top:8px;">
-      💳 Paiements disponibles après configuration API NotchPay ou Monetbil
+      Paiements disponibles après configuration API NotchPay ou Monetbil
     </div>
   </div>
 
@@ -272,7 +365,7 @@ function buildDashboard(stats, users, uid, alerts, token) {
       <span id="users-refresh-status" style="align-self:center;color:#64748b;font-size:.72rem">Les données seront actualisées à l’ouverture.</span>
       <select id="fplan" class="filter" onchange="filterTable()">
         <option value="">Tous plans</option>
-        ${['gratuit','standard','professionnel','premium','institution','ecole','hopital_district','centre_sante','pharmacie'].map(p=>`<option value="${p}">${p==='centre_sante'?'🏥 Centre de santé':p}</option>`).join('')}
+        ${['gratuit','standard','professionnel','premium','institution','ecole','hopital_district','centre_sante','pharmacie'].map(p=>`<option value="${p}">${p==='centre_sante'?'Centre de santé':p}</option>`).join('')}
       </select>
       <select id="fstatus" class="filter" onchange="filterTable()">
         <option value="">Tous statuts</option>
@@ -407,7 +500,7 @@ function buildDashboard(stats, users, uid, alerts, token) {
       </div>
     </div>
     <div class="card" style="overflow-x:auto;margin-bottom:16px;">
-      <div class="section">🤝 Ambassadeurs (candidatures + actifs + suspendus)</div>
+      <div class="section">Ambassadeurs (candidatures + actifs + suspendus)</div>
       <table>
         <thead><tr>
           <th>Email</th><th>Code</th><th>Statut</th><th>Niveau</th><th>Solde clawback</th><th>Actions</th>
@@ -738,7 +831,7 @@ function buildDashboard(stats, users, uid, alerts, token) {
         const plan  = cells[1].textContent.trim();
         const susp  = cells[5].textContent.trim().toLowerCase();
         const show  = (!s || email.includes(s))
-                   && (!fp || plan === fp)
+                   && (!fp || (tr.dataset.plan || plan) === fp)
                    && (!fs || susp.includes(fs === 'actif' ? 'actif' : 'suspendu'));
         tr.style.display = show ? '' : 'none';
       });
@@ -783,17 +876,17 @@ function buildDashboard(stats, users, uid, alerts, token) {
         const created = u.createdAt ? new Date(u.createdAt).toLocaleDateString('fr-FR') : '—';
         const status = u.suspended ? '<span class="badge-red">Suspendu</span>' : '<span class="badge-green">Actif</span>';
         const suspendAction = u.suspended
-          ? '<button onclick="setSuspend(\\'' + uid + '\\',false)" class="btn-act btn-green" title="Réactiver">✅</button>'
-          : '<button onclick="setSuspend(\\'' + uid + '\\',true)" class="btn-act btn-red" title="Suspendre">🚫</button>';
-        return '<tr><td>' + email + role + '</td><td style="font-weight:600">' + plan + '</td>' +
+          ? '<button onclick="setSuspend(\\'' + uid + '\\',false)" class="btn-act btn-green" title="Réactiver">Réactiver</button>'
+          : '<button onclick="setSuspend(\\'' + uid + '\\',true)" class="btn-act btn-red" title="Suspendre">Suspendre</button>';
+        return '<tr data-plan="' + plan + '"><td>' + email + role + '</td><td style="font-weight:600">' + plan + '</td>' +
           '<td style="text-align:center">' + Number(u.credits || 0) + '</td><td>' + expiry + '</td><td>' + created + '</td><td>' + status + '</td>' +
           '<td><div style="display:flex;gap:4px;flex-wrap:wrap">' +
           '<select onchange="setPlan(\\'' + uid + '\\',this.value)" style="background:#1e293b;color:#f1f5f9;border:1px solid #334155;border-radius:6px;padding:3px 6px;font-size:0.7rem;cursor:pointer">' +
-          ['gratuit','standard','professionnel','premium','institution','ecole','hopital_district','centre_sante','pharmacie'].map(function(p) { const labels={gratuit:'🆓 Gratuit',standard:'🥉 Standard',professionnel:'🥈 Professionnel',premium:'🥇 Premium',institution:'🏛️ Institution',ecole:'🏫 École',hopital_district:'🏥 Hôpital de district',centre_sante:'🏥 Centre de santé',pharmacie:'💊 Pharmacie'}; return '<option value="' + p + '"' + (plan === p ? ' selected' : '') + '>' + labels[p] + '</option>'; }).join('') +
-          '</select><button onclick="addCredits(\\'' + uid + '\\')" class="btn-act" title="Ajouter crédits">+💳</button>' +
+          ['gratuit','standard','professionnel','premium','institution','ecole','hopital_district','centre_sante','pharmacie'].map(function(p) { const labels={gratuit:'Gratuit',standard:'Standard',professionnel:'Professionnel',premium:'Premium',institution:'Institution',ecole:'École',hopital_district:'Hôpital de district',centre_sante:'Centre de santé',pharmacie:'Pharmacie'}; return '<option value="' + p + '"' + (plan === p ? ' selected' : '') + '>' + labels[p] + '</option>'; }).join('') +
+          '</select><button onclick="addCredits(\\'' + uid + '\\')" class="btn-act" title="Ajouter crédits">+ Crédits</button>' +
           '<button onclick="genererLienUpgrade(\\'' + uid + '\\')" class="btn-act" title="Générer un lien d’upgrade">🔗 Upgrade</button>' +
           '<button onclick="appliquerUpgrade(\\'' + uid + '\\')" class="btn-act btn-green" title="Appliquer l’upgrade">✅ Upgrade</button>' +
-          '<button onclick="modifierInfosUtilisateur(\\'' + uid + '\\')" class="btn-act" title="Modifier les informations utilisateur">✏️ Infos</button>' + suspendAction + (u.role ? '' : '<button onclick="supprimerCompte(\\'' + uid + '\\')" class="btn-act btn-red" title="Supprimer définitivement le compte">🗑️</button>') +
+          '<button onclick="modifierInfosUtilisateur(\\'' + uid + '\\')" class="btn-act" title="Modifier les informations utilisateur">✏️ Infos</button>' + suspendAction + (u.role ? '' : '<button onclick="supprimerCompte(\\'' + uid + '\\')" class="btn-act btn-red" title="Supprimer définitivement le compte">Supprimer</button>') +
           '</div></td></tr>';
       }).join('');
       filterTable();
@@ -1108,7 +1201,7 @@ function buildDashboard(stats, users, uid, alerts, token) {
         el.innerHTML = d.items.map(function(it) {
           var barColor = it.conversionPct >= 10 ? '#10b981' : it.conversionPct >= 3 ? '#f59e0b' : '#64748b';
           return '<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid #334155">' +
-            '<span style="color:#f1f5f9">' + it.label + '</span>' +
+            '<span style="color:#f1f5f9">' + escapeUserValue(it.label) + '</span>' +
             '<span>' + it.total + ' util. — <b style="color:' + barColor + '">' + it.conversionPct + '% payants</b> (' + it.paid + ')</span>' +
             '</div>';
         }).join('') + '<div style="font-size:0.72rem;color:#64748b;margin-top:8px">Total : ' + d.totalUsers + ' comptes</div>';
@@ -1116,8 +1209,8 @@ function buildDashboard(stats, users, uid, alerts, token) {
     }
     function groupMsg(id,msg,ok){const e=document.getElementById(id);e.textContent=msg;e.className='msg '+(ok?'ok':'err');e.style.display='block';setTimeout(()=>e.style.display='none',3500)}
     function syncCampaignPrice(){const prices={standard:10000,professionnel:25000,premium:35000};const el=document.getElementById('gcPrice');if(el)el.value=prices[document.getElementById('gcPlan')?.value]||10000}
-    async function createGroupCampaign(){const payload={name:document.getElementById('gcName').value.trim(),targetPlan:document.getElementById('gcPlan').value,profile:document.getElementById('gcProfile').value,permanent:document.getElementById('gcPermanent').checked,priceFCFA:parseInt(document.getElementById('gcPrice').value,10),maxPlaces:parseInt(document.getElementById('gcMax').value,10),expiresAt:document.getElementById('gcExpiry').value};const r=await groupApi('create',{payload});if(!r.ok){groupMsg('gcMsg','❌ '+r.error,false);return}const base=location.origin+'/?campagne='+encodeURIComponent(r.id);const statsUrl=base+'&profil=stats';const studentUrl=base+'&profil=student';const links=document.getElementById('gcLinks');if(links){links.style.display='block';links.innerHTML='<b>Liens à partager</b><br>📊 Statistiques uniquement : <a href="'+statsUrl+'" target="_blank" style="color:#60a5fa">'+statsUrl+'</a><br>🎓 Statistiques + Étudiant : <a href="'+studentUrl+'" target="_blank" style="color:#22d3ee">'+studentUrl+'</a>'}groupMsg('gcMsg','✅ Campagne créée',true);loadGroups()}
-    async function loadGroups(){const [cr,rr]=await Promise.all([groupApi('list',{}),groupApi('listRequests',{})]);const list=document.getElementById('gcList');if(cr.ok&&cr.campaigns.length){list.innerHTML=cr.campaigns.map(c=>'<div style="border-bottom:1px solid #334155;padding:10px 0"><b>'+c.name+'</b> — '+c.targetPlan+' — '+Number(c.priceFCFA).toLocaleString('fr-FR')+' FCFA — '+c.usedPlaces+'/'+c.maxPlaces+' places <button class="btn-act" onclick="copyCampaignLink(&quot;'+c.id+'&quot;,&quot;stats&quot;)">📊 Lien stats</button> <button class="btn-act" onclick="copyCampaignLink(&quot;'+c.id+'&quot;,&quot;student&quot;)">🎓 Lien étudiant</button> <button class="btn-act" onclick="changeQuota(&quot;'+c.id+'&quot;,'+c.maxPlaces+')">Quota</button><br><small>'+(c.permanent?'Lien permanent':'Expire le '+new Date(c.expiresAt).toLocaleString('fr-FR'))+'</small></div>').join('')}else list.innerHTML='Aucune campagne.';const tbody=document.getElementById('gcRequests');if(!rr.ok||!rr.requests.length){tbody.innerHTML='<tr><td colspan="6" style="text-align:center;color:#64748b;padding:20px">Aucune demande</td></tr>';return}tbody.innerHTML=rr.requests.map(r=>'<tr><td>'+new Date(r.requestedAt).toLocaleString('fr-FR')+'</td><td>'+ (r.email||'—')+'</td><td>'+r.campaignId+'</td><td>'+r.status+'</td><td>'+Number(r.priceFCFA||0).toLocaleString('fr-FR')+' FCFA</td><td>'+(['pending','waitlist'].includes(r.status)?'<button class="btn-act btn-green" onclick="confirmGroup(&quot;'+r.id+'&quot;)">✅ Confirmer</button> <button class="btn-act btn-red" onclick="rejectGroup(&quot;'+r.id+'&quot;)">Refuser</button>':'—')+'</td></tr>').join('')}
+    async function createGroupCampaign(){const payload={name:document.getElementById('gcName').value.trim(),targetPlan:document.getElementById('gcPlan').value,profile:document.getElementById('gcProfile').value,permanent:document.getElementById('gcPermanent').checked,priceFCFA:parseInt(document.getElementById('gcPrice').value,10),maxPlaces:parseInt(document.getElementById('gcMax').value,10),expiresAt:document.getElementById('gcExpiry').value};const r=await groupApi('create',{payload});if(!r.ok){groupMsg('gcMsg','❌ '+r.error,false);return}const base=location.origin+'/?campagne='+encodeURIComponent(r.id);const statsUrl=base+'&profil=stats';const studentUrl=base+'&profil=student';const links=document.getElementById('gcLinks');if(links){links.style.display='block';links.innerHTML='<b>Liens à partager</b><br>Statistiques uniquement : <a href="'+statsUrl+'" target="_blank" style="color:#60a5fa">'+statsUrl+'</a><br>🎓 Statistiques + Étudiant : <a href="'+studentUrl+'" target="_blank" style="color:#22d3ee">'+studentUrl+'</a>'}groupMsg('gcMsg','✅ Campagne créée',true);loadGroups()}
+    async function loadGroups(){const [cr,rr]=await Promise.all([groupApi('list',{}),groupApi('listRequests',{})]);const list=document.getElementById('gcList');if(cr.ok&&cr.campaigns.length){list.innerHTML=cr.campaigns.map(c=>'<div style="border-bottom:1px solid #334155;padding:10px 0"><b>'+escapeUserValue(c.name)+'</b> — '+escapeUserValue(c.targetPlan)+' — '+Number(c.priceFCFA).toLocaleString('fr-FR')+' FCFA — '+c.usedPlaces+'/'+c.maxPlaces+' places <button class="btn-act" onclick="copyCampaignLink(&quot;'+c.id+'&quot;,&quot;stats&quot;)">📊 Lien stats</button> <button class="btn-act" onclick="copyCampaignLink(&quot;'+c.id+'&quot;,&quot;student&quot;)">🎓 Lien étudiant</button> <button class="btn-act" onclick="changeQuota(&quot;'+c.id+'&quot;,'+c.maxPlaces+')">Quota</button><br><small>'+(c.permanent?'Lien permanent':'Expire le '+new Date(c.expiresAt).toLocaleString('fr-FR'))+'</small></div>').join('')}else list.innerHTML='Aucune campagne.';const tbody=document.getElementById('gcRequests');if(!rr.ok||!rr.requests.length){tbody.innerHTML='<tr><td colspan="6" style="text-align:center;color:#64748b;padding:20px">Aucune demande</td></tr>';return}tbody.innerHTML=rr.requests.map(r=>'<tr><td>'+new Date(r.requestedAt).toLocaleString('fr-FR')+'</td><td>'+ escapeUserValue(r.email||'—')+'</td><td>'+escapeUserValue(r.campaignId)+'</td><td>'+escapeUserValue(r.status)+'</td><td>'+Number(r.priceFCFA||0).toLocaleString('fr-FR')+' FCFA</td><td>'+(['pending','waitlist'].includes(r.status)?'<button class="btn-act btn-green" onclick="confirmGroup(&quot;'+escapeUserValue(r.id)+'&quot;)">✅ Confirmer</button> <button class="btn-act btn-red" onclick="rejectGroup(&quot;'+escapeUserValue(r.id)+'&quot;)">Refuser</button>':'—')+'</td></tr>').join('')}
     async function copyCampaignLink(id,profile){const u=location.origin+'/?campagne='+encodeURIComponent(id)+'&profil='+profile;try{await navigator.clipboard.writeText(u);groupMsg('gcMsg','✅ Lien copié : '+u,true)}catch(e){prompt('Lien public :',u)}}
 
     // ── Ambassadeurs ─────────────────────────────────────────────────
@@ -1194,15 +1287,15 @@ function buildDashboard(stats, users, uid, alerts, token) {
     async function loadAmbassadors(){
       const tbody=document.getElementById('amb-tbody');
       const r=await apiCall('ambassadorList',null,{});
-      if(!r.ok){tbody.innerHTML='<tr><td colspan="6" style="text-align:center;color:#f87171;padding:20px;">Erreur : '+(r.error||'')+'</td></tr>';return}
+      if(!r.ok){tbody.innerHTML='<tr><td colspan="6" style="text-align:center;color:#f87171;padding:20px;">Erreur : '+escapeUserValue(r.error||'')+'</td></tr>';return}
       if(!r.ambassadors||!r.ambassadors.length){tbody.innerHTML='<tr><td colspan="6" style="text-align:center;color:#64748b;padding:20px;">Aucun ambassadeur.</td></tr>';return}
       const statusBadge={pending:'<span class="badge-red" style="background:rgba(245,158,11,.15);color:#f59e0b">En attente</span>',active:'<span class="badge-green">Actif</span>',suspended:'<span class="badge-red">Suspendu</span>'};
       tbody.innerHTML=r.ambassadors.map(a=>{
         const actions=[];
-        if(a.status==='pending')actions.push('<button class="btn-act btn-green" onclick="approveAmbassador(&quot;'+a.id+'&quot;)">✅ Approuver</button>');
-        if(a.status==='active')actions.push('<button class="btn-act btn-red" onclick="suspendAmbassador(&quot;'+a.id+'&quot;)">🚫 Suspendre</button>');
-        if(a.status==='suspended')actions.push('<button class="btn-act btn-green" onclick="reactivateAmbassador(&quot;'+a.id+'&quot;)">✅ Réactiver</button>');
-        return '<tr><td>'+(a.email||'—')+'</td><td>'+(a.code||'—')+'</td><td>'+(statusBadge[a.status]||a.status)+'</td><td>'+(a.level||'—')+'</td><td>'+(a.clawback_balance?('<span style="color:#f87171">'+Number(a.clawback_balance).toLocaleString('fr-FR')+' FCFA</span>'):'—')+'</td><td><div style="display:flex;gap:4px;flex-wrap:wrap;">'+actions.join('')+'</div></td></tr>';
+        if(a.status==='pending')actions.push('<button class="btn-act btn-green" onclick="approveAmbassador(&quot;'+escapeUserValue(a.id)+'&quot;)">✅ Approuver</button>');
+        if(a.status==='active')actions.push('<button class="btn-act btn-red" onclick="suspendAmbassador(&quot;'+escapeUserValue(a.id)+'&quot;)">🚫 Suspendre</button>');
+        if(a.status==='suspended')actions.push('<button class="btn-act btn-green" onclick="reactivateAmbassador(&quot;'+escapeUserValue(a.id)+'&quot;)">✅ Réactiver</button>');
+        return '<tr><td>'+escapeUserValue(a.email||'—')+'</td><td>'+escapeUserValue(a.code||'—')+'</td><td>'+(statusBadge[a.status]||escapeUserValue(a.status))+'</td><td>'+escapeUserValue(a.level||'—')+'</td><td>'+(a.clawback_balance?('<span style="color:#f87171">'+Number(a.clawback_balance).toLocaleString('fr-FR')+' FCFA</span>'):'—')+'</td><td><div style="display:flex;gap:4px;flex-wrap:wrap;">'+actions.join('')+'</div></td></tr>';
       }).join('');
     }
     async function approveAmbassador(uid){
@@ -1227,16 +1320,16 @@ function buildDashboard(stats, users, uid, alerts, token) {
       const tbody=document.getElementById('amb-comm-tbody');
       const status=document.getElementById('amb-comm-filter')?.value||'';
       const r=await apiCall('ambassadorListCommissions',null,{status});
-      if(!r.ok){tbody.innerHTML='<tr><td colspan="7" style="text-align:center;color:#f87171;padding:20px;">Erreur : '+(r.error||'')+'</td></tr>';return}
+      if(!r.ok){tbody.innerHTML='<tr><td colspan="7" style="text-align:center;color:#f87171;padding:20px;">Erreur : '+escapeUserValue(r.error||'')+'</td></tr>';return}
       if(!r.commissions||!r.commissions.length){tbody.innerHTML='<tr><td colspan="7" style="text-align:center;color:#64748b;padding:20px;">Aucune commission.</td></tr>';return}
       const statusBadge={due:'<span class="badge-red" style="background:rgba(96,165,250,.15);color:#60a5fa">Dû</span>',paid:'<span class="badge-green">Versé</span>',clawback:'<span class="badge-red">Clawback</span>'};
       tbody.innerHTML=r.commissions.map(c=>{
         const d=c.created_at?new Date(c.created_at).toLocaleDateString('fr-FR'):'—';
         const amb=c.ambassador?(c.ambassador.email||c.ambassador.code||c.ambassador_id):c.ambassador_id;
         let action='—';
-        if(c.status==='due')action='<button class="btn-act btn-green" onclick="markCommissionPaid(&quot;'+c.id+'&quot;)">✅ Marquer payé</button>';
-        else if(c.status==='paid')action='<button class="btn-act btn-red" onclick="clawbackCommission(&quot;'+c.id+'&quot;)">↩️ Clawback</button>';
-        return '<tr><td>'+d+'</td><td>'+amb+'</td><td>'+(c.plan||'—')+'</td><td style="text-align:right">'+Number(c.gross_amount||0).toLocaleString('fr-FR')+' FCFA</td><td style="text-align:right">'+Number(c.commission_amount||0).toLocaleString('fr-FR')+' FCFA'+(c.clawback_offset?(' <small style="color:#f87171">(dont '+Number(c.clawback_offset).toLocaleString('fr-FR')+' déduit)</small>'):'')+'</td><td>'+(statusBadge[c.status]||c.status)+'</td><td>'+action+'</td></tr>';
+        if(c.status==='due')action='<button class="btn-act btn-green" onclick="markCommissionPaid(&quot;'+escapeUserValue(c.id)+'&quot;)">✅ Marquer payé</button>';
+        else if(c.status==='paid')action='<button class="btn-act btn-red" onclick="clawbackCommission(&quot;'+escapeUserValue(c.id)+'&quot;)">↩️ Clawback</button>';
+        return '<tr><td>'+d+'</td><td>'+escapeUserValue(amb)+'</td><td>'+escapeUserValue(c.plan||'—')+'</td><td style="text-align:right">'+Number(c.gross_amount||0).toLocaleString('fr-FR')+' FCFA</td><td style="text-align:right">'+Number(c.commission_amount||0).toLocaleString('fr-FR')+' FCFA'+(c.clawback_offset?(' <small style="color:#f87171">(dont '+Number(c.clawback_offset).toLocaleString('fr-FR')+' déduit)</small>'):'')+'</td><td>'+(statusBadge[c.status]||escapeUserValue(c.status))+'</td><td>'+action+'</td></tr>';
       }).join('');
     }
     async function markCommissionPaid(id){
@@ -1365,8 +1458,7 @@ function buildDashboard(stats, users, uid, alerts, token) {
       }
       msgEl.innerHTML = '<span style="color:#94a3b8;">Activation en cours…</span>';
       const r = await apiCall('createInstitutionMember', uid, { nbIndividus: nb, institutionName: nom });
-      msgEl.innerHTML = r.ok
-      msgEl.innerHTML = r.ok ? '<span style="color:#10b981;">OK : ' + r.msg + '</span>' : '<span style="color:#ef4444;">Erreur : ' + r.error + '</span>';
+      msgEl.innerHTML = r.ok ? '<span style="color:#10b981;">OK : ' + escapeUserValue(r.msg) + '</span>' : '<span style="color:#ef4444;">Erreur : ' + escapeUserValue(r.error) + '</span>';
       if (r.ok) loadInstitutions();
     }
     async function loadInstitutions() {
@@ -1377,7 +1469,7 @@ function buildDashboard(stats, users, uid, alerts, token) {
         if (tbody) tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:#64748b;padding:20px;">Aucune institution active</td></tr>';
       } else {
         tbody.innerHTML = r.institutions.map(function(i) {
-          return '<tr><td>' + (i.email||'-') + '</td><td>' + (i.nom||'-') + '</td><td>' + (i.nbComptes||'-') + '</td><td>' + (i.creditsAlloues||'-') + '</td><td>' + (i.prixTotal ? i.prixTotal + ' FCFA' : '-') + '</td><td>' + (i.planExpiry ? new Date(i.planExpiry).toLocaleDateString('fr-FR') : '-') + '</td></tr>';
+          return '<tr><td>' + escapeUserValue(i.email||'-') + '</td><td>' + escapeUserValue(i.nom||'-') + '</td><td>' + escapeUserValue(i.nbComptes||'-') + '</td><td>' + escapeUserValue(i.creditsAlloues||'-') + '</td><td>' + (i.prixTotal ? escapeUserValue(i.prixTotal) + ' FCFA' : '-') + '</td><td>' + (i.planExpiry ? new Date(i.planExpiry).toLocaleDateString('fr-FR') : '-') + '</td></tr>';
         }).join('');
       }
       // Charger demandes en attente (depuis institution_requests)
@@ -1392,13 +1484,13 @@ function buildDashboard(stats, users, uid, alerts, token) {
     async function loadAlerts() {
       const tbody = document.getElementById('alerts-tbody');
       const r = await apiCall('listAlerts', null, {});
-      if (!r.ok) { tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#f87171;padding:20px;">Erreur : ' + (r.error||'') + '</td></tr>'; return; }
+      if (!r.ok) { tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#f87171;padding:20px;">Erreur : ' + escapeUserValue(r.error||'') + '</td></tr>'; return; }
       if (!r.alerts || !r.alerts.length) { tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#64748b;padding:20px;">Aucune alerte 🎉</td></tr>'; return; }
       const typeLabel = { usage_burst: '<span style="color:#f87171;font-weight:600;">⚡ usage_burst</span>', device_multi: '<span style="color:#f59e0b;font-weight:600;">📱 device_multi</span>', payment_review: '<span style="color:#f59e0b;font-weight:600;">💳 paiement à vérifier</span>', payment_reversed: '<span style="color:#f43f5e;font-weight:600;">💳 paiement remboursé</span>', payment_duplicate: '<span style="color:#f59e0b;font-weight:600;">💳 paiement en double</span>' };
       tbody.innerHTML = r.alerts.map(function(a) {
         const d = a.createdAt ? new Date(a.createdAt).toLocaleString('fr-FR') : '—';
-        return '<tr><td>' + d + '</td><td>' + (a.email||a.uid||'—') + '</td><td>' + (typeLabel[a.type]||a.type) + '</td><td>' + (a.detail||'') + '</td>' +
-          '<td><button class="btn-act" onclick="resolveAlert(&quot;' + a.id + '&quot;)">✅ Traité</button></td></tr>';
+        return '<tr><td>' + d + '</td><td>' + escapeUserValue(a.email||a.uid||'—') + '</td><td>' + escapeUserValue(typeLabel[a.type]||a.type) + '</td><td>' + escapeUserValue(a.detail||'') + '</td>' +
+          '<td><button class="btn-act" onclick="resolveAlert(&quot;' + escapeUserValue(a.id) + '&quot;)">✅ Traité</button></td></tr>';
       }).join('');
     }
 

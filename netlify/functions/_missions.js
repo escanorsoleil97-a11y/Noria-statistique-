@@ -74,7 +74,29 @@ function priceFor(packKey, plan, nVars) {
 
 // Échanges interdits dans le fil : numéros de téléphone, moyens de paiement, messageries externes.
 const CONTACT_RE = /(\+?\d[\d\s.\-]{7,}\d)|\b(whats?app|telegram|momo|mobile\s*money|orange\s*money|mtn|virement|paypal)\b|[a-z0-9._-]+@[a-z0-9-]+\.[a-z]{2,}/i;
-function looksLikeContactOrMoney(text) { return CONTACT_RE.test(String(text || '')); }
+// Détection renforcée : on teste aussi une version « aplatie » du texte (sans accents, séparateurs retirés, leetspeak
+// ramené en lettres) pour attraper « w.h.a.t.s.a.p.p », « t3l3gram », « m o m o », ou un numéro écrit « 6 9 0-12 . 34 56 ».
+const LONG_KEYWORDS_FLAT = /(whatsapp|whatsap|telegram|messenger|instagram|facebook|mobilemoney|orangemoney|paypal|virement|westernunion|moneygram|momo)/;
+const SHORT_KEYWORDS_WORD = /(?:^|[^a-z0-9])(momo|mtn|iban|rib)(?:[^a-z0-9]|$)/;
+const DIGIT_WORDS = /\b(z[ée]ro|un|deux|trois|quatre|cinq|six|sept|huit|neuf|dix)\b/g;
+function flatten(t) {
+  return String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/0/g, 'o').replace(/1/g, 'i').replace(/3/g, 'e').replace(/4/g, 'a').replace(/5/g, 's').replace(/@/g, 'a')
+    .replace(/[^a-z]/g, '');
+}
+function looksLikeContactOrMoney(text) {
+  const raw = String(text || '');
+  if (CONTACT_RE.test(raw)) return true;
+  // Numéro dont les chiffres sont séparés par des symboles, espaces ou retours à la ligne.
+  if (/(?:\d[\s.\-_\/()·•*,;:|]{0,3}){9,}/.test(raw)) return true;
+  const norm = raw.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  if (SHORT_KEYWORDS_WORD.test(norm)) return true;
+  if (LONG_KEYWORDS_FLAT.test(flatten(raw))) return true;
+  // Numéro « épelé » en toutes lettres (≥ 6 chiffres-mots dans le message).
+  const dw = norm.match(DIGIT_WORDS);
+  if (dw && dw.length >= 6) return true;
+  return false;
+}
 
 module.exports = {
   PACKS, REMISE_FORFAIT, STATUTS, CHARTE, CHARTE_VERSION, SUPPLEMENT_10_VARIABLES, MAX_VARIABLES_FORM,

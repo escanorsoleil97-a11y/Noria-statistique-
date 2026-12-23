@@ -3,14 +3,20 @@ if (!admin.apps.length) admin.initializeApp({ credential: admin.credential.cert(
 const db = admin.firestore();
 // Libellés affichés sur la page de campagne (le prix réel est celui de la campagne : priceFCFA).
 const PLANS = { standard: { label: '🥉 Standard — 100 chimis', credits: 100 }, avance: { label: '🆕 Avancé — 250 chimis', credits: 250 }, professionnel: { label: '🥈 Professionnel — 500 chimis', credits: 500 }, premium: { label: '🥇 Premium — 2 000 chimis', credits: 2000 } };
-const HEADERS = { 'Access-Control-Allow-Origin': (process.env.URL || process.env.DEPLOY_URL || 'https://stat-analyse-pro.netlify.app','https://pstat-pro-all.netlify.app').replace(/\/$/, ''), 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Content-Type': 'application/json' };
+const SEC = require('./_security');
+let HEADERS = SEC.securityHeaders('');
 function out(statusCode, body) { return { statusCode, headers: HEADERS, body: JSON.stringify(body) }; }
-async function currentUser(event) { const h = event.headers.authorization || event.headers.Authorization || ''; if (!h.startsWith('Bearer ')) throw new Error('Connexion requise'); return admin.auth().verifyIdToken(h.slice(7), true); }
+async function currentUser(event) { try { return await SEC.verifyAuth(event); } catch (_) { throw new Error('Connexion requise'); } }
 exports.handler = async event => {
-  if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: HEADERS, body: '' };
+  HEADERS = SEC.securityHeaders(SEC.originOf(event));
+  if (event.httpMethod === 'OPTIONS') return SEC.preflight(event);
   try {
-    const id = event.queryStringParameters?.campagne || JSON.parse(event.body || '{}').campaignId;
-    if (!id) return out(400, { error: 'Campagne manquante' });
+    try { SEC.assertOrigin(event); } catch (_) { return out(403, { error: 'Origine non autorisée' }); }
+    let rawId = event.queryStringParameters?.campagne;
+    if (!rawId && event.httpMethod === 'POST') { try { rawId = JSON.parse(event.body || '{}').campaignId; } catch (_) { return out(400, { error: 'Requête invalide' }); } }
+    const id = SEC.safeId(rawId, 64);
+    if (!id) return out(400, { error: 'Campagne manquante ou invalide' });
+    if (!(await SEC.rateLimitDurable('gup_' + SEC.clientIp(event), { limit: 60, windowMs: 60000 }))) return out(429, { error: 'Trop de requêtes. Réessayez dans un instant.' });
     const campaignRef = db.collection('groupCampaigns').doc(id); const campaignSnap = await campaignRef.get();
     if (!campaignSnap.exists) return out(404, { error: 'Campagne introuvable' });
     const c = campaignSnap.data(); const expired = c.expiresAt && new Date(c.expiresAt).getTime() < Date.now(); const taken = (c.usedPlaces || 0) + (c.reservedPlaces || 0);
@@ -31,5 +37,10 @@ exports.handler = async event => {
       if (placeStatus === 'pending') tx.update(campaignRef, { reservedPlaces: admin.firestore.FieldValue.increment(1), updatedAt: new Date().toISOString() });
     });
     return out(200, { ok: true, status: placeStatus, msg: placeStatus === 'pending' ? 'Place réservée. Attendez la confirmation de l’administrateur après vérification du paiement.' : 'Quota atteint : vous êtes inscrit en liste d’attente. L’administrateur pourra augmenter le quota ou vous traiter en priorité.' });
-  } catch (e) { return out(e.message === 'Connexion requise' ? 401 : 500, { error: e.message }); }
+  } catch (e) {
+    if (e.message === 'Connexion requise' || (e && typeof e.code === 'string' && e.code.startsWith('auth/'))) return out(401, { error: 'Connexion requise' });
+    if (e.message === 'Campagne introuvable') return out(404, { error: e.message });
+    console.error('groupUpgradeInfo error:', e);
+    return out(500, { error: 'Erreur serveur. Réessayez dans un instant.' });
+  }
 };

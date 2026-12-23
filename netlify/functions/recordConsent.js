@@ -60,6 +60,8 @@ exports.handler = async (event) => {
         return out(409, { ok: false, error: 'version_obsolete', current: CURRENT_VERSION }, origin);
       }
       if (!snap.exists) return out(409, { ok: false, error: 'profile_pending', retry: true }, origin);
+      // Déjà accepté pour cette version : rien à écrire (évite la croissance sans fin de consentHistory).
+      if (snap.data() && snap.data().consent && snap.data().consent.v === CURRENT_VERSION) return out(200, { ok: true, current: CURRENT_VERSION, already: true }, origin);
       const src = SOURCES.includes(body.src) ? body.src : 'signup';
       const rec = { v: CURRENT_VERSION, at: new Date().toISOString(), src };
       await ref.update({

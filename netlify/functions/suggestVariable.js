@@ -72,6 +72,14 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
   if (!Array.isArray(variableNames) || !variableNames.length) {
     return { statusCode: 400, headers, body: JSON.stringify({ error: 'variableNames manquant' }) };
   }
+  // Bornes d'entrée : cette route appelle une IA payante sans débiter de chimis.
+  if (varsExactes.length > 24000 || variableNames.length > 400 || variableNames.some(n => typeof n !== 'string' || n.length > 200)) {
+    return { statusCode: 413, headers, body: JSON.stringify({ error: 'Jeu de variables trop volumineux pour la suggestion automatique.' }) };
+  }
+  // Quota dédié, plus strict que le quota IA général (la fonction est gratuite).
+  if (!(await _secRL.rateLimitDurable('suggvar:' + uid, { limit: 12, windowMs: 60000 }))) {
+    return { statusCode: 429, headers, body: JSON.stringify({ error: 'Trop de requêtes, réessayez dans une minute.' }) };
+  }
 
   const cleanTheme = String(theme).slice(0, 600);
   const prompt = buildPrompt({ theme: cleanTheme, context, varsExactes, needType });
@@ -79,12 +87,17 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
   const parsedVars = parseVars(String(varsExactes));
   const eligible = (nom) => isEligibleVD(parsedVars[nom], needType);
 
+  const _t0 = Date.now();
+  const DEADLINE_MS = (parseInt(process.env.AI_TIMEOUT_MS, 10) || 8000) + 1000;
+  const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
   async function runCascadeOnce() {
     const cascade = [callDeepSeek, callCerebras, callGroq, callGemini, callMistral, callClaude];
     let lastErr = null;
     for (const call of cascade) {
+      const remaining = DEADLINE_MS - (Date.now() - _t0);
+      if (remaining < 1500) break; // plus assez de marge : on bascule sur le repli déterministe
       try {
-        const text = await call(prompt);
+        const text = await withTimeout(call(prompt), remaining - 300);
         const clean = text.replace(/```json|```/g, '').trim();
         const match = clean.match(/\{[\s\S]*\}/);
         if (!match) throw new Error('Pas de JSON trouvé dans la réponse');
@@ -95,7 +108,8 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
   }
 
   try {
-    let result = await runCascadeOnce();
+    let result = null;
+    try { result = await runCascadeOnce(); } catch (e) { result = null; } // IA indisponible : repli déterministe ci-dessous
 
     // Retry unique si le nom de variable renvoyé n'est pas exact (même logique
     // que l'ancien code client : un seul passage de cascade supplémentaire).
@@ -125,7 +139,8 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
 
     return { statusCode: 200, headers, body: JSON.stringify(result) };
   } catch (e) {
-    return { statusCode: 502, headers, body: JSON.stringify({ error: e.message || 'Erreur IA.' }) };
+    console.error('suggestVariable error:', e && e.message);
+    return { statusCode: 502, headers, body: JSON.stringify({ error: 'Suggestion IA indisponible pour le moment.' }) };
   }
 };
 

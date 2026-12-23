@@ -9,7 +9,7 @@
 <meta name="darkreader-lock">
 <meta name="robots" content="noindex">
 <title>Questionnaire — Noria Statistique</title>
-<link href="https://fonts.googleapis.com/css2?family=Syne:wght@700;800&family=DM+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&family=DM+Sans:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
 html{background-color:#f0f7ff;color:#0f172a;color-scheme:only light}
 :root{color-scheme:only light;--bg:#f0f7ff;--surface:#ffffff;--surface2:#eef4fc;--border:#c7d7ea;--accent:#2563eb;--accent2:#1d4ed8;--accent-soft:rgba(37,99,235,.10);--text:#0f172a;--muted:#64748b;--card:#ffffff;--err:#e11d48;--ok:#059669;--shadow:0 6px 22px rgba(15,23,42,.08)}
@@ -20,13 +20,13 @@ body{background:var(--bg);color:var(--text);font-family:'DM Sans',system-ui,sans
 .container{width:100%;max-width:680px;margin:0 auto}
 .topbar{position:sticky;top:0;z-index:20;margin:0 -14px 14px;padding:10px 14px 8px;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border-bottom:1px solid var(--border)}
 .topbar-in{max-width:680px;margin:0 auto}
-.logo{font-family:'Syne',sans-serif;font-weight:800;font-size:1.05rem;letter-spacing:-.01em}
+.logo{font-family:'Source Serif 4',Georgia,serif;font-weight:800;font-size:1.05rem;letter-spacing:-.01em}
 .logo span{color:var(--accent)}
-.prog-row{display:flex;align-items:center;gap:10px;margin-top:7px;font-size:.74rem;color:var(--muted);font-weight:600}
+.prog-row{display:flex;align-items:center;gap:10px;margin-top:7px;font-size:.75rem;color:var(--muted);font-weight:600}
 .progress-bar{flex:1;height:7px;background:var(--surface2);border-radius:99px;overflow:hidden;border:1px solid var(--border)}
 .progress-fill{height:100%;width:0;background:linear-gradient(90deg,var(--accent),#22c55e);border-radius:99px;transition:width .35s ease}
 .card{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:20px;margin-bottom:14px;box-shadow:var(--shadow)}
-.q-title{font-family:'Syne',sans-serif;font-weight:800;font-size:1.35rem;line-height:1.25;color:var(--text);margin-bottom:6px}
+.q-title{font-family:'Source Serif 4',Georgia,serif;font-weight:800;font-size:1.35rem;line-height:1.25;color:var(--text);margin-bottom:6px}
 .q-subtitle{font-size:.84rem;color:var(--muted);margin-bottom:4px}
 .q-meta{display:inline-flex;margin-top:8px;padding:5px 10px;border-radius:99px;background:rgba(245,158,11,.14);color:#b45309;font-size:.76rem;font-weight:700}
 .banner{display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--accent-soft);border:1px solid var(--border);border-radius:12px;padding:10px 12px;font-size:.8rem;margin-bottom:14px}
@@ -36,9 +36,9 @@ body{background:var(--bg);color:var(--text);font-family:'DM Sans',system-ui,sans
 .q-card.has-error{border-color:var(--err);box-shadow:0 0 0 3px rgba(225,29,72,.10)}
 .q-card.done{border-color:color-mix(in srgb,var(--ok) 45%,var(--border))}
 .q-label{font-size:.95rem;font-weight:700;color:var(--text);margin-bottom:12px;display:flex;align-items:flex-start;gap:9px;line-height:1.4}
-.q-num{min-width:26px;height:26px;background:var(--accent-soft);border:1px solid var(--border);border-radius:8px;font-size:.74rem;font-weight:800;color:var(--accent);display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.q-num{min-width:26px;height:26px;background:var(--accent-soft);border:1px solid var(--border);border-radius:8px;font-size:.75rem;font-weight:800;color:var(--accent);display:flex;align-items:center;justify-content:center;flex-shrink:0}
 .req{color:var(--err);margin-left:3px}
-.opt-tag{font-size:.64rem;color:var(--muted);border:1px solid var(--border);border-radius:99px;padding:1px 7px;margin-left:6px;font-weight:600}
+.opt-tag{font-size:.75rem;color:var(--muted);border:1px solid var(--border);border-radius:99px;padding:1px 7px;margin-left:6px;font-weight:600}
 .q-err{display:none;color:var(--err);font-size:.76rem;font-weight:600;margin-top:8px}
 .q-card.has-error .q-err{display:block}
 input[type=text],input[type=number],input[type=date],select,textarea{background:var(--surface2);border:1.5px solid var(--border);border-radius:10px;color:var(--text);padding:12px 13px;width:100%;font-family:inherit;font-size:1rem;outline:none;transition:border-color .2s,box-shadow .2s;-webkit-appearance:none;appearance:none}
@@ -55,21 +55,21 @@ input::placeholder,textarea::placeholder{color:var(--muted)}
 .scale-btn{flex:1;min-width:0;padding:13px 4px;background:var(--surface2);border:1.5px solid var(--border);border-radius:10px;color:var(--text);font-weight:800;font-size:1rem;cursor:pointer;text-align:center;transition:all .15s}
 .scale-btn:hover{border-color:var(--accent)}
 .scale-btn.selected{background:var(--accent);border-color:var(--accent);color:#fff}
-.scale-labels{display:flex;justify-content:space-between;font-size:.7rem;color:var(--muted);margin-top:6px}
+.scale-labels{display:flex;justify-content:space-between;font-size:.75rem;color:var(--muted);margin-top:6px}
 .nav-row{display:flex;gap:10px;margin-top:14px}
-.btn{flex:1;padding:14px;border-radius:12px;font-family:'Syne',sans-serif;font-weight:800;font-size:.95rem;cursor:pointer;border:1.5px solid var(--border);background:var(--surface);color:var(--text);transition:transform .1s}
+.btn{flex:1;padding:14px;border-radius:12px;font-family:'Source Serif 4',Georgia,serif;font-weight:800;font-size:.95rem;cursor:pointer;border:1.5px solid var(--border);background:var(--surface);color:var(--text);transition:transform .1s}
 .btn:active{transform:scale(.98)}
 .btn-primary{background:linear-gradient(135deg,var(--accent),var(--accent2));border-color:transparent;color:#fff;box-shadow:0 8px 22px rgba(37,99,235,.28)}
 .btn:disabled{opacity:.55;cursor:not-allowed}
 .btn[hidden]{display:none}
-.page-ind{text-align:center;font-size:.74rem;color:var(--muted);margin-top:10px;font-weight:600}
+.page-ind{text-align:center;font-size:.75rem;color:var(--muted);margin-top:10px;font-weight:600}
 .loading{text-align:center;padding:50px 20px;color:var(--muted)}
 .spinner{display:inline-block;width:32px;height:32px;border:3px solid var(--accent-soft);border-radius:50%;border-top-color:var(--accent);animation:spin 1s ease-in-out infinite;margin-bottom:14px}
 @keyframes spin{to{transform:rotate(360deg)}}
 .error-box{padding:12px 14px;background:rgba(225,29,72,.08);border-left:4px solid var(--err);border-radius:8px;font-size:.86rem;color:var(--err);margin:10px 0;font-weight:600}
 .success-wrap{text-align:center;padding:30px 18px}
 .success-icon{width:66px;height:66px;margin:0 auto 14px;border-radius:50%;background:rgba(5,150,105,.14);color:var(--ok);display:flex;align-items:center;justify-content:center;font-size:2rem}
-.success-title{font-family:'Syne',sans-serif;font-size:1.35rem;font-weight:800;margin-bottom:6px}
+.success-title{font-family:'Source Serif 4',Georgia,serif;font-size:1.35rem;font-weight:800;margin-bottom:6px}
 .success-sub{font-size:.88rem;color:var(--muted)}
 details.recap{text-align:left;margin-top:18px;border:1px solid var(--border);border-radius:12px;background:var(--surface2)}
 details.recap summary{cursor:pointer;padding:12px 14px;font-weight:700;font-size:.88rem}
@@ -78,7 +78,7 @@ details.recap summary{cursor:pointer;padding:12px 14px;font-weight:700;font-size
 .recap-q{color:var(--muted);font-size:.76rem}
 .recap-a{font-weight:600;word-break:break-word}
 .success-actions{display:flex;flex-direction:column;gap:10px;margin-top:16px}
-.foot{font-size:.68rem;color:var(--muted);text-align:center;margin-top:18px;line-height:1.6}
+.foot{font-size:.75rem;color:var(--muted);text-align:center;margin-top:18px;line-height:1.6}
 .foot a{color:var(--muted)}
 @media print{body{background:#fff;color:#000;padding:0}.topbar,.foot,.success-actions,#stateForm,#stateLoading,#stateError{display:none!important}.card{box-shadow:none;border:0}details.recap{border:0}details.recap summary{display:none}details.recap>*{display:block}}
 
@@ -92,6 +92,7 @@ details.recap summary{cursor:pointer;padding:12px 14px;font-weight:700;font-size
 #consentCard .small{font-size:.76rem;color:var(--muted)}
 </style>
 <script src="https://www.google.com/recaptcha/api.js?render=6Lf4HIstAAAAAJI9u9RvcbWm5sk_42rwEgpT6ADZ"></script>
+<link rel="stylesheet" href="/humanize-pages.css?v=2026.12.22.1443">
 </head>
 <body>
 <div class="topbar"><div class="topbar-in">
@@ -109,7 +110,7 @@ details.recap summary{cursor:pointer;padding:12px 14px;font-weight:700;font-size
       <div id="attemptMeta" class="q-meta" style="display:none"></div>
     </div>
     <div class="card" id="consentCard">
-      <h2>🔒 Avant de commencer</h2>
+      <h2>Avant de commencer</h2>
       <ul>
         <li>Ce questionnaire a été créé par un utilisateur de la plateforme <b>Noria Statistique</b> (l’« auteur de l’enquête »). Noria fournit l’outil technique et héberge les réponses pour le compte de l’auteur.</li>
         <li>Votre participation est <b>volontaire</b>. Vous pouvez abandonner à tout moment avant l’envoi et ne répondre qu’aux questions que vous souhaitez (hors questions obligatoires).</li>
@@ -122,13 +123,13 @@ details.recap summary{cursor:pointer;padding:12px 14px;font-weight:700;font-size
       <button type="button" class="btn btn-primary" id="consentBtn" disabled>Commencer le questionnaire</button>
       <p class="small" style="margin-top:8px"><a href="/confidentialite.html" target="_blank" rel="noopener">Politique de confidentialité</a> · <a href="/cgu-cgv.html" target="_blank" rel="noopener">CGU</a> · <a href="/mentions-legales.html" target="_blank" rel="noopener">Mentions légales</a></p>
     </div>
-    <div id="draftBanner" class="banner" style="display:none"><span>💾 Vos réponses précédentes ont été restaurées.</span><button type="button" onclick="clearDraft(true)">Tout effacer</button></div>
+    <div id="draftBanner" class="banner" style="display:none"><span>Vos réponses précédentes ont été restaurées.</span><button type="button" onclick="clearDraft(true)">Tout effacer</button></div>
     <div id="formFields"></div>
     <div id="formError" class="error-box" style="display:none" role="alert"></div>
     <div class="nav-row">
       <button type="button" class="btn" id="btnPrev" onclick="goPrev()" hidden>← Précédent</button>
       <button type="button" class="btn btn-primary" id="btnNext" onclick="goNext()">Suivant →</button>
-      <button type="button" class="btn btn-primary" id="btnSubmit" onclick="submitResponse()" hidden>✅ Envoyer mes réponses</button>
+      <button type="button" class="btn btn-primary" id="btnSubmit" onclick="submitResponse()" hidden>Envoyer mes réponses</button>
     </div>
     <div class="page-ind" id="pageInd"></div>
   </div>
@@ -136,9 +137,9 @@ details.recap summary{cursor:pointer;padding:12px 14px;font-weight:700;font-size
     <div class="success-icon">✓</div>
     <div class="success-title">Réponse envoyée !</div>
     <p class="success-sub">Merci pour votre participation.</p>
-    <details class="recap" id="recapBox"><summary>👁️ Revoir mes réponses</summary><div class="recap-list" id="recapList"></div></details>
+    <details class="recap" id="recapBox"><summary>Revoir mes réponses</summary><div class="recap-list" id="recapList"></div></details>
     <div class="success-actions">
-      <button type="button" class="btn" onclick="window.print()">🖨️ Enregistrer mes réponses (PDF)</button>
+      <button type="button" class="btn" onclick="window.print()">Enregistrer mes réponses (PDF)</button>
       <button type="button" class="btn" id="btnAgain" onclick="repondreEncore()">Remplir à nouveau</button>
     </div>
     <div id="noriaCta" style="margin-top:18px;padding:14px;border-radius:12px;background:rgba(0,212,170,.08);border:1px solid rgba(0,212,170,.25);text-align:center">
@@ -153,7 +154,7 @@ details.recap summary{cursor:pointer;padding:12px 14px;font-weight:700;font-size
 </div>
 
 <script>
-const FS_PROJECT = 'noria-statistique';
+const FS_PROJECT = 'statanalyse-pro';
 const RECAPTCHA_SITE_KEY = '6Lf4HIstAAAAAJI9u9RvcbWm5sk_42rwEgpT6ADZ';
 const FS_API_KEY = 'AIzaSyA3pT5-TNZTiOUz3AeMRUBdblucyp0EWSI';
 
@@ -529,7 +530,7 @@ function flagError(i) {
   showPage(PAGE_OF[i], true);
   card.classList.add('has-error');
   const e = $('formError'); e.style.display = 'block';
-  e.textContent = '⚠️ Veuillez répondre aux questions obligatoires (marquées *).';
+  e.textContent = 'Veuillez répondre aux questions obligatoires (marquées *).';
   card.scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 function goNext() {
@@ -562,8 +563,8 @@ async function submitResponse() {
     window.scrollTo({ top: 0 });
   } catch(e) {
     errEl.style.display = 'block';
-    errEl.textContent = '❌ Erreur d’envoi : ' + e.message + ' — vos réponses sont conservées, réessayez.';
-    btn.disabled = false; btn.textContent = '✅ Envoyer mes réponses';
+    errEl.textContent = 'Erreur d’envoi : ' + e.message + ' — vos réponses sont conservées, réessayez.';
+    btn.disabled = false; btn.textContent = 'Envoyer mes réponses';
   }
 }
 
@@ -572,7 +573,7 @@ async function repondreEncore() {
   try {
     ATTEMPT = await callSecureFunction('startAttempt', { qid: QUESTIONNAIRE.qid });
     renderForm(); startAttemptTimer();
-    $('btnSubmit').disabled = false; $('btnSubmit').textContent = '✅ Envoyer mes réponses';
+    $('btnSubmit').disabled = false; $('btnSubmit').textContent = 'Envoyer mes réponses';
     window.scrollTo({ top: 0 });
   } catch (e) {
     b.disabled = false; b.textContent = 'Remplir à nouveau';
@@ -582,7 +583,7 @@ async function repondreEncore() {
 
 init();
 </script>
-<div style="text-align:center;margin:28px auto 36px;font-size:12px;color:#94a3b8;max-width:520px;padding:0 16px">Un problème pour répondre ? <a href="mailto:noriastatistique@gmail.com" style="color:#00d4aa">noriastatistique@gmail.com</a> · <a href="https://chat.whatsapp.com/CnYyhbKLLwa8oOYlYhtml6?s=sh&p=a&iam=2" target="_blank" rel="noopener" style="color:#00d4aa">Groupe WhatsApp</a></div>
+<div style="text-align:center;margin:28px auto 36px;font-size:12px;color:#6b665c;max-width:520px;padding:0 16px">Un problème pour répondre ? <a href="mailto:noriastatistique@gmail.com" style="color:#2250b8">noriastatistique@gmail.com</a> · <a href="https://chat.whatsapp.com/CnYyhbKLLwa8oOYlYhtml6?s=sh&p=a&iam=2" target="_blank" rel="noopener" style="color:#2250b8">Groupe WhatsApp</a></div>
 <script>
 /* Consentement du répondant : le questionnaire reste masqué tant que la case n'est pas cochée. */
 (function(){

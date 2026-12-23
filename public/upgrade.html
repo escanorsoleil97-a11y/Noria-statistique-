@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex, nofollow">
-<title>Upgrade de palier — Noria Education</title>
+<title>Upgrade de palier — Noria Statistique</title>
 <style>
   :root{--bg:#0f172a;--surface:#1e293b;--surface2:#273548;--text:#f1f5f9;--muted:#94a3b8;--border:#334155;--accent:#22d3ee;}
   *{box-sizing:border-box;}
@@ -24,15 +24,18 @@
   #instructions{display:none;background:var(--surface2);border-radius:10px;padding:16px;font-size:0.85rem;line-height:1.7;}
   .error{color:#f87171;text-align:center;padding:40px 20px;}
 </style>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,500;8..60,600;8..60,700&family=DM+Sans:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="/humanize-pages.css?v=2026.12.22.1443">
 </head>
 <body>
 <div class="wrap">
-  <h1>🚀 Changer de palier</h1>
+  <h1>Changer de palier</h1>
   <p class="sub" id="sub-email"></p>
   <div id="status">Chargement…</div>
   <div id="content" style="display:none;">
     <div class="rules">
-      📌 <b>Règles de l'upgrade</b> :<br>
+      <b>Règles de l'upgrade</b> :<br>
       • Votre date d'expiration reste <b>inchangée</b> (pas de bonus de durée).<br>
       • Vous recevez le <b>stock complet</b> de chimis du nouveau palier.<br>
       • Le prix affiché est le <b>différentiel plein</b>, sans réduction liée au calendrier.
@@ -57,7 +60,7 @@ async function init() {
     const resp = await fetch('/.netlify/functions/upgradeInfo?token=' + encodeURIComponent(token));
     const data = await resp.json();
     if (!resp.ok || !data.ok) {
-      statusEl.innerHTML = '<div class="error">❌ ' + (data.error || 'Lien invalide.') + '</div>';
+      statusEl.innerHTML = '<div class="error">' + escH(data.error || 'Lien invalide.') + '</div>';
       return;
     }
     statusEl.style.display = 'none';
@@ -70,21 +73,26 @@ async function init() {
     }
     optionsEl.innerHTML = data.options.map(function(o) {
       return '<div class="card">' +
-        '<h3>' + o.label + '</h3>' +
+        '<h3>' + escH(o.label) + '</h3>' +
         '<div class="price">' + o.prixDiff.toLocaleString('fr-FR') + ' FCFA</div>' +
-        '<div class="credits">📦 ' + o.credits.toLocaleString('fr-FR') + ' chimis inclus (stock plein)</div>' +
-        '<button onclick="choisir(\'' + o.plan + '\',\'' + o.label + '\',' + o.prixDiff + ')">' + (onlinePayment ? '💳 Payer et passer à ' : 'Choisir ') + o.label + '</button>' +
+        '<div class="credits">' + o.credits.toLocaleString('fr-FR') + ' chimis inclus (stock plein)</div>' +
+        '<button data-plan="' + escH(o.plan) + '" data-label="' + escH(o.label) + '" data-prix="' + Number(o.prixDiff) + '">' + (onlinePayment ? 'Payer et passer à ' : 'Choisir ') + escH(o.label) + '</button>' +
         '</div>';
     }).join('');
+    optionsEl.querySelectorAll('button[data-plan]').forEach(function(b){
+      b.addEventListener('click', function(){ choisir(b.dataset.plan, b.dataset.label, Number(b.dataset.prix)); });
+    });
   } catch (e) {
-    statusEl.innerHTML = '<div class="error">❌ Erreur réseau : ' + e.message + '</div>';
+    statusEl.innerHTML = '<div class="error">Erreur réseau : ' + escH(e.message) + '</div>';
   }
 }
+
+function escH(v) { return String(v == null ? '' : v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }
 
 function manuel(plan, label, prix) {
   instrEl.style.display = 'block';
   instrEl.innerHTML =
-    '✅ Palier choisi : <b>' + label + '</b> — ' + prix.toLocaleString('fr-FR') + ' FCFA<br><br>' +
+    'Palier choisi : <b>' + escH(label) + '</b> — ' + prix.toLocaleString('fr-FR') + ' FCFA<br><br>' +
     'Effectuez le paiement via votre moyen habituel (Mobile Money / autre), puis envoyez la confirmation à l\'administrateur avec la référence :<br>' +
     '<code style="background:var(--surface);padding:4px 8px;border-radius:6px;display:inline-block;margin-top:6px;">' + token.substring(0,12) + '…</code><br><br>' +
     'Votre compte sera mis à niveau dès réception du paiement.';
@@ -111,9 +119,9 @@ async function choisir(plan, label, prix) {
       window.location.assign(d.url);
       return;
     }
-    instrEl.innerHTML = '<div style="color:#f87171;margin-bottom:10px">❌ ' + String(d.error || 'Paiement en ligne indisponible.').replace(/[<>&]/g, '') + '</div>';
+    instrEl.innerHTML = '<div style="color:#f87171;margin-bottom:10px">' + String(d.error || 'Paiement en ligne indisponible.').replace(/[<>&]/g, '') + '</div>';
   } catch (e) {
-    instrEl.innerHTML = '<div style="color:#f87171;margin-bottom:10px">❌ Connexion impossible. Réessayez.</div>';
+    instrEl.innerHTML = '<div style="color:#f87171;margin-bottom:10px">Connexion impossible. Réessayez.</div>';
   }
   const again = document.createElement('div');
   again.style.marginTop = '8px';

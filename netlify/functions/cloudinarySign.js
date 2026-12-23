@@ -52,7 +52,7 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
       return { statusCode: 401, headers, body: JSON.stringify({ error: 'Token manquant' }) };
     }
     const decoded = await admin.auth().verifyIdToken(authHeader.split('Bearer ')[1], true);
-    if (!ADMIN_UIDS.has(decoded.uid)) {
+    if (!require('./_security').isAdmin(decoded)) {
       return { statusCode: 403, headers, body: JSON.stringify({ error: 'Accès refusé' }) };
     }
     const callerSnap = await db.collection('users').doc(decoded.uid).get();
@@ -72,7 +72,8 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
     const timestamp = Math.round(Date.now() / 1000);
 
     // Paramètres à signer : tout ce qui sera envoyé à Cloudinary sauf api_key/file/cloud_name/resource_type
-    const paramsToSign = { folder, timestamp, type: 'authenticated' };
+    const allowedFormats = 'pdf,doc,docx';
+    const paramsToSign = { folder, timestamp, type: 'authenticated', allowed_formats: allowedFormats };
     const signature = cloudinary.utils.api_sign_request(paramsToSign, process.env.CLOUDINARY_API_SECRET);
 
     return {
@@ -86,10 +87,11 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
         signature,
         folder,
         type: 'authenticated',
+        allowed_formats: allowedFormats,
       }),
     };
   } catch (e) {
     console.error('cloudinarySign error:', e);
-    return { statusCode: 500, headers, body: JSON.stringify({ error: e.message }) };
+    return { statusCode: 500, headers, body: JSON.stringify({ error: 'Erreur serveur. Réessayez dans un instant.' }) };
   }
 };

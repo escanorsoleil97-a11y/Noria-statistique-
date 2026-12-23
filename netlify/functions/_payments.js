@@ -640,7 +640,16 @@ async function fulfill(db, ref, tx, { by = 'easytransact', paidAmount, override 
       if (!missionSnap || !missionSnap.exists) {
         alerts.push(['payment_review', 'Mission payée mais introuvable (' + it.missionId + ') : à traiter manuellement.']);
       } else if (missionSnap.data().status === 'attente_paiement') {
-        t.update(missionRef, { status: 'payee', paidAt: iso, paymentRef: ref, updatedAt: iso });
+        // Garde anti-sous-paiement : le devis de la mission a pu être modifié (plus de variables) entre la création
+        // de la commande et son règlement. On recalcule le prix actuel ; si le montant payé est inférieur, la mission
+        // n'est PAS validée automatiquement et l'administrateur est alerté.
+        const md = missionSnap.data();
+        const due = missionsLib.priceFor(md.pack, pricing.effectivePlan(u, now), md.nVars);
+        if (due && Number(it.amount) < Number(due.prix)) {
+          alerts.push(['payment_review', 'Mission ' + it.missionId + ' : montant payé (' + it.amount + ') inférieur au prix actuel (' + due.prix + ') — devis modifié après la commande. Mission non validée automatiquement.']);
+        } else {
+          t.update(missionRef, { status: 'payee', paidAt: iso, paymentRef: ref, updatedAt: iso });
+        }
       }
     }
 

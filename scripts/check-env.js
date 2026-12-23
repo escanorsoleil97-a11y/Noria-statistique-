@@ -9,7 +9,7 @@ for (const l of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
   const m = l.match(/^([A-Z0-9_]+)=(.*)$/);
   if (m) env[m[1]] = m[2].trim().replace(/^["']|["']$/g, '');
 }
-const EXPECTED_PROJECT = 'noria-statistique';
+const EXPECTED_PROJECT = 'statanalyse-pro';
 let ok = true;
 const row = (good, label, hint) => { if (!good) ok = false; console.log((good ? '✓ ' : '✗ ') + label + (good || !hint ? '' : '\n    → ' + hint)); };
 

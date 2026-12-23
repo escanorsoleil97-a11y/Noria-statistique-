@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Noria — estampille un numéro de version unique (AAAA.MM.JJ.HHmm, UTC) dans :
-//   public/version.json · public/index.html (APP_VERSION) · public/sw.js (commentaire, force la mise à jour du service worker)
+//   public/version.json · public/index.html (APP_VERSION, design-system.css?v=) · public/sw.js (commentaire, force la mise à jour du service worker)
 // Usage :  node scripts/bump-version.js            → nouvelle version, mise à jour proposée aux utilisateurs
 //          node scripts/bump-version.js --force    → mise à jour OBLIGATOIRE (écran bloquant pour les anciennes versions)
 // Ne fait jamais échouer un déploiement : en cas de problème il affiche un avertissement et sort avec le code 0.
@@ -26,6 +26,9 @@ try {
   const re = /(APP_VERSION\s*=\s*")[^"]*(")/;
   if (!re.test(idx)) throw new Error('APP_VERSION introuvable dans index.html');
   idx = idx.replace(re, `$1${version}$2`);
+  // Feuille de styles centrale : le paramètre ?v= force les navigateurs à recharger la nouvelle version.
+  idx = idx.replace(/(design-system\.css\?v=)[^"']*/, `$1${version}`);
+  idx = idx.replace(/(humanize(?:-pages)?\.(?:css|js)\?v=)[^"']*/g, `$1${version}`);
   fs.writeFileSync(idxPath, idx);
 
   const swPath = path.join(root, 'sw.js');

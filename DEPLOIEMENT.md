@@ -97,3 +97,32 @@ Ouvrir https://noria-statistique.pages.dev/firestore.rules et /netlify/functions
 - **Interface** (`index.html`) : côté étudiant, le texte « groupe WhatsApp » est remplacé par le panneau « Voir / planifier » ; côté analyste, bouton « 📅 Séance » sur les missions Mémoire de l'espace équipe. Les heures sont saisies et affichées en heure de Douala (UTC+1).
 - **Textes alignés sur « 20 à 30 minutes »** : `PACKS.memoire.resume` (`_missions.js`) et la ligne du tableau des packs de `cgu-cgv.html` — à faire valider avec le dossier juridique. La charte (`CHARTE`, `CHARTE_VERSION`) n'est pas modifiée : elle autorise déjà la séance organisée par Noria, et la version reste donc `2026-12` (aucune nouvelle acceptation demandée).
 - La durée n'est pas contrôlée par le code (pas de chronomètre) : elle repose sur l'analyste.
+
+### Complément — liens média à durée courte et migration admin
+- **`mediaAccess`** : si la variable Netlify `CLOUDINARY_AUTH_KEY` (clé « Token-based authentication » de Cloudinary, compte avec cette option) est définie, le lien de lecture expire au bout de 4 h (ou à la fin de l'accès de 30 jours s'il est plus proche). Sans cette variable : ancien comportement (URL signée sans expiration côté Cloudinary). La réponse contient `linkExpiresAt` quand l'expiration est active.
+- **Retirer les UID admin historiques de `firestore.rules`** (à faire dans cet ordre, sinon vous perdez l'accès admin) : 1) poser le claim `admin` sur chacun de vos comptes admin (action `setAdminClaim` de `adminAction`) ; 2) vous déconnecter puis vous reconnecter pour rafraîchir le jeton ; 3) vérifier que le tableau de bord admin s'ouvre toujours ; 4) seulement alors supprimer la liste d'UID de `isAdmin()` et lancer `npm run rules:deploy`.
+- **Verrous d'export** : `exportPowerPoint`, `mwExportWord` et `pwExportWord` revérifient maintenant le forfait dans Firestore (comme `exportCompleteWord`). Limite : le fichier est fabriqué dans le navigateur ; un utilisateur averti peut toujours contourner ce contrôle en modifiant le code de la page. Un verrou infaillible exigerait de générer les exports côté serveur.
+
+## Complément — Phase 2 (sécurité) : ce qui est déjà dans le code et ce que vous devez activer
+
+**Déjà corrigé dans le code (aucune action, mais à déployer)**
+- `studentHelp` : formats Cloudinary signés (`allowed_formats`), un `publicId` doit être sous `studentHelp/<uid>/`, taille et format réels vérifiés côté serveur, quota mensuel atomique (collection `studentHelpQuota`), limite de débit, erreurs génériques.
+- `growth.claimQuest` : éligibilité + budget + crédit dans une seule transaction ; e-mail vérifié exigé.
+- `groupUpgradeInfo`, `rewardClaim`, `quarterLeaderboard`, `studentHelp`, `growth` : en-têtes CORS/sécurité communs, contrôle d'origine, identifiant de campagne validé.
+- `ambassador.trackClick` : 30 clics/heure/IP. `recordConsent` : plus d'écriture si la version est déjà acceptée.
+- `adminAction.purgeUserData` : suppression Cloudinary en type `authenticated`, limitée au dossier de l'utilisateur.
+
+**À activer par vous (variables Netlify) — rien n'est actif tant que vous ne le faites pas**
+1. `EASYTRANSACT_WEBHOOK_SECRET` puis `EASYTRANSACT_WEBHOOK_STRICT=1` : un webhook non signé est alors refusé. Faites d'abord un paiement test ; retour arrière : supprimer `EASYTRANSACT_WEBHOOK_STRICT`.
+2. `GATEWAY_SECRET` (même valeur côté Cloudflare `functions/_middleware.js` et Netlify) : fiabilise l'adresse IP utilisée par les limites de débit. Déployer Cloudflare ET Netlify ensemble ; retour arrière : supprimer la variable des deux côtés.
+3. `ADMIN_UIDS` / claim admin : voir la procédure de migration plus haut avant de couper les anciens UID.
+
+**Limites connues** : la politique CSP garde `'unsafe-inline'` (le site repose sur des scripts en ligne) ; le retirer demande de découper `index.html`. Captcha d'inscription (`verifyHuman`) : non branché, il faut `TURNSTILE_SECRET` et `VERIFY_PROOF_SECRET`.
+
+
+## Phase 5 — finitions (2026-12-23)
+
+- **Tarifs / analyses avancées** : la promesse « analyses avancées » a été retirée des cartes Professionnel et Premium et de la fenêtre d'activation. L'onglet est masqué depuis le projet d'origine, `advancedStats.js` ne vérifie aucun forfait et `PLANS_CONFIG` n'a aucune fonctionnalité correspondante. Le code de l'onglet est intact : pour le proposer à nouveau, il faut ajouter une fonctionnalité au forfait, vérifier le forfait côté serveur, faire auditer ses calculs, puis remettre la mention dans les tarifs.
+- **Typographie** : plus aucune taille de police inférieure à 12 px (y compris dans le texte généré par JavaScript, `repondre.html`, `paiement.html` et `space_panel_v2.js`).
+- **Vouvoiement** : les derniers messages en « tu » de l'interface (alertes, bulles d'état, classement) sont passés au « vous ». Les consignes envoyées à l'IA ne sont volontairement pas touchées.
+- **Export Excel** : nom de fichier sans accent cassé (`Rapport_Etude_ete.xlsx` au lieu de `Rapport__tude__t_.xlsx`). L'export est maintenant testé en exécution réelle (`tests/stats.test.js`, section 7).

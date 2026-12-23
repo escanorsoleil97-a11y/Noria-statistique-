@@ -43,6 +43,31 @@
     Cache-Control = "no-cache"
 
 [[headers]]
+  for = "/design-system.css"
+  [headers.values]
+    Cache-Control = "no-cache"
+
+[[headers]]
+  for = "/humanize-pages.css"
+  [headers.values]
+    Cache-Control = "no-cache"
+
+[[headers]]
+  for = "/legal.css"
+  [headers.values]
+    Cache-Control = "no-cache"
+
+[[headers]]
+  for = "/humanize.css"
+  [headers.values]
+    Cache-Control = "no-cache"
+
+[[headers]]
+  for = "/humanize.js"
+  [headers.values]
+    Cache-Control = "no-cache"
+
+[[headers]]
   for = "/version.json"
   [headers.values]
     Cache-Control = "no-store, no-cache, must-revalidate"

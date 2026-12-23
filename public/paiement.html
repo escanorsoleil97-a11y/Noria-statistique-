@@ -19,7 +19,7 @@
   p{color:var(--muted);font-size:.92rem;line-height:1.55}
   .box{background:#f8fafc;border:1px solid var(--border);border-radius:12px;padding:12px 14px;margin:16px 0;text-align:left;font-size:.86rem;line-height:1.7}
   .box b{color:var(--text)}
-  .ref{font-family:ui-monospace,monospace;font-size:.72rem;color:var(--muted);word-break:break-all}
+  .ref{font-family:ui-monospace,monospace;font-size:.75rem;color:var(--muted);word-break:break-all}
   .spinner{width:34px;height:34px;border:4px solid #dbeafe;border-top-color:var(--accent);border-radius:50%;animation:spin 1s linear infinite;margin:6px auto 14px}
   @keyframes spin{to{transform:rotate(360deg)}}
   .btn{display:inline-block;width:100%;padding:13px 16px;border-radius:10px;border:0;background:var(--accent);color:#fff;font-weight:700;font-size:.95rem;cursor:pointer;text-decoration:none;margin-top:10px}
@@ -27,6 +27,9 @@
   .ok h1{color:var(--ok)}.warn h1{color:var(--warn)}.err h1{color:var(--err)}
   .hidden{display:none}
 </style>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,500;8..60,600;8..60,700&family=DM+Sans:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="/humanize-pages.css?v=2026.12.22.1443">
 </head>
 <body>
 <main class="card" id="card" aria-live="polite">
@@ -61,13 +64,13 @@
     $('card').className = 'card ' + (state || '');
     show('spinner', state === 'wait');
     show('icon', state !== 'wait');
-    $('icon').textContent = { ok: '✅', warn: '⏳', err: '❌', wait: '' }[state] || 'ℹ️';
+    $('icon').innerHTML = { ok: '<svg viewBox="0 0 24 24" width="44" height="44" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12.5 3 3 5-6"/></svg>', warn: '<svg viewBox="0 0 24 24" width="44" height="44" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>', err: '<svg viewBox="0 0 24 24" width="44" height="44" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6M15 9l-6 6"/></svg>', wait: '' }[state] || '';
     $('title').textContent = title;
     $('text').textContent = text;
     if (p) {
       var lines = ['<b>' + esc(p.label || 'Achat Noria') + '</b>', 'Montant : <b>' + fmt(p.amount) + ' ' + esc(p.currency || 'XAF') + '</b>'];
       if (p.grant) {
-        var PL = { standard: '🥉 Standard', avance: '🆕 Avancé', professionnel: '🥈 Professionnel', premium: '🥇 Premium', institution: '🏛️ Institution' };
+        var PL = { standard: 'Standard', avance: 'Avancé', professionnel: 'Professionnel', premium: 'Premium', institution: 'Institution' };
         if (p.grant.plan) lines.push('Forfait activé : <b>' + esc(PL[p.grant.plan] || p.grant.plan) + '</b>' + (p.grant.planExpiry ? ' jusqu\'au ' + esc(new Date(p.grant.planExpiry).toLocaleDateString('fr-FR')) : ''));
         if (p.grant.credits) lines.push('Chimis ajoutés : <b>+' + fmt(p.grant.credits) + '</b>');
         if (p.grant.note === 'plan_kept') lines.push('Votre forfait supérieur déjà actif a été conservé.');

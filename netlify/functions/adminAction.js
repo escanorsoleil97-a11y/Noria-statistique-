@@ -134,14 +134,20 @@ async function purgeUserData(uid) {
       const help = await db.collection('studentHelpRequests').where('uid', '==', uid).limit(200).get();
       for (const h of help.docs) {
         const d = h.data();
-        if (d.publicId) { try { await cloudinary.uploader.destroy(String(d.publicId), { resource_type: d.resourceType || 'image', invalidate: true }); } catch (_e) {} }
+        // S7 : fichiers stockés en type « authenticated » ; on ne supprime que sous le dossier de CET utilisateur.
+        if (d.publicId && String(d.publicId).startsWith('studentHelp/' + uid + '/')) {
+          try { await cloudinary.uploader.destroy(String(d.publicId), { resource_type: ['image', 'video', 'raw'].includes(d.resourceType) ? d.resourceType : 'raw', type: 'authenticated', invalidate: true }); } catch (_e) {}
+        }
+      }
+      for (const rt of ['image', 'video', 'raw']) {
+        try { await cloudinary.api.delete_resources_by_prefix('studentHelp/' + uid + '/', { resource_type: rt, type: 'authenticated', invalidate: true }); } catch (_e) {}
       }
     }
   } catch (_e) {}
 
   // 3) Collections rattachées à l'utilisateur par un champ uid
   for (const col of ['savedDatabases', 'history', 'etudiantResultats', 'doc_analysis_logs', 'mediaTransactions',
-                     'aiCharges', 'studentHelpRequests', 'rewardRequests', 'chimiGrants', 'alerts']) {
+                     'aiCharges', 'studentHelpRequests', 'studentHelpQuota', 'rewardRequests', 'chimiGrants', 'alerts']) {
     await deleteWhere(col, 'uid', uid);
   }
   await deleteWhere('rewardRequests', 'userId', uid);

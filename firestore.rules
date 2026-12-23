@@ -80,6 +80,23 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // Verrou « une seule session » (index.html : jeton de session posé à la connexion et surveillé).
+    // Document propre à l'utilisateur, trois champs bornés. Sans cette règle, la règle par défaut
+    // refusait l'écriture et le verrou de session n'était jamais actif.
+    match /sessions/{userId} {
+      allow read: if request.auth != null && request.auth.uid == userId;
+      allow create, update: if request.auth != null
+        && request.auth.uid == userId
+        && request.resource.data.keys().hasOnly(['token', 'updatedAt', 'userAgent'])
+        && request.resource.data.token is string
+        && request.resource.data.token.size() <= 100
+        && (!('updatedAt' in request.resource.data)
+            || (request.resource.data.updatedAt is string && request.resource.data.updatedAt.size() <= 40))
+        && (!('userAgent' in request.resource.data)
+            || (request.resource.data.userAgent is string && request.resource.data.userAgent.size() <= 200));
+      allow delete: if false;
+    }
+
     match /institution_requests/{userId} {
       allow read, write: if request.auth != null
         && request.auth.uid == userId;

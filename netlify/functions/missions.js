@@ -709,6 +709,11 @@ exports.handler = async (event) => {
           if (!qid) throw fail(400, 'Identifiant du questionnaire requis.');
           const q = await db.collection('questionnaires').doc(qid).get();
           if (!q.exists) throw fail(404, 'Questionnaire introuvable.');
+          // Le questionnaire doit appartenir à l'étudiant de la mission ou à l'analyste qui agit :
+          // sinon on pourrait lier le questionnaire d'un tiers et en lire les réponses (analystData / exportData).
+          const qa = await db.collection('questionnaire_admin').doc(qid).get();
+          const qOwner = qa.exists ? qa.data().owner_uid : null;
+          if (!sec.isAdmin(decoded) && qOwner !== m.uid && qOwner !== uid) throw fail(403, 'Ce questionnaire ne vous appartient pas et n’appartient pas à l’étudiant de cette mission.');
           upd.collect = { qid, link: '/repondre.html?q=' + qid };
         }
         if (st === 'livree') {

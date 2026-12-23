@@ -90,36 +90,17 @@ async function handleRequest(event, allowOrigin) {
     return reply(503, { error: 'unavailable', message: 'Analyse IA indisponible pour le moment. Aucun chimi débité.' });
   }
 
-  // ── CHIMIS : vérification + débit ATOMIQUE (une seule fois) ───────────────
-  const userRef = db.collection('users').doc(uid);
-  try {
-    await db.runTransaction(async (tx) => {
-      const snap = await tx.get(userRef);
-      if (!snap.exists) throw new Error('USER_NOT_FOUND');
-      const data = snap.data();
-      let credits = data.credits ?? 0;
-      const now = Date.now();
-      if (data.plan && data.plan !== 'gratuit' && data.planExpiry) {
-        if (new Date(data.planExpiry).getTime() < now) {
-          tx.update(userRef, { plan: 'gratuit', planExpiry: null });
-          throw new Error('PLAN_EXPIRED');
-        }
-      }
-      if (data.plan === 'gratuit' || !data.plan) {
-        const lastRenew = data.lastFreeCreditAt ? new Date(data.lastFreeCreditAt).getTime() : 0;
-        if (now - lastRenew >= MS_30_DAYS) {
-          credits = FREE_MONTHLY_CREDITS;
-          tx.update(userRef, { credits, lastFreeCreditAt: new Date().toISOString() });
-        }
-      }
-      if (credits < DOC_COST) throw new Error(`INSUFFICIENT:${credits}`);
-      tx.update(userRef, { credits: admin.firestore.FieldValue.increment(-DOC_COST) });
-    });
-  } catch (txErr) {
-    if (txErr.message === 'PLAN_EXPIRED') return reply(402, { error: 'plan_expired', message: 'Votre abonnement a expiré.' });
-    if (txErr.message && txErr.message.startsWith('INSUFFICIENT:')) return reply(402, { error: 'insufficient', credits: txErr.message.split(':')[1], cost: DOC_COST });
-    return reply(500, { error: 'Erreur lors de la vérification des chimis.' });
+  // ── CHIMIS : débit ATOMIQUE via le module partagé (lots de chimis, essai, journal, parrainage) ──
+  const _credits = require('./_aiCredits');
+  let dr;
+  try { dr = await _credits.debit(uid, { cost: DOC_COST, actionType: 'analyze_document', purpose: 'direct' }); }
+  catch (txErr) { console.error('analyzeDocument — débit', txErr); return reply(500, { error: 'Erreur lors de la vérification des chimis.' }); }
+  if (!dr.ok) {
+    if (dr.code === 'plan_expired') return reply(402, { error: 'plan_expired', message: 'Votre abonnement a expiré.' });
+    if (dr.code === 'insufficient') return reply(402, { error: 'insufficient', credits: String(dr.credits), cost: DOC_COST });
+    return reply(dr.status >= 400 && dr.status < 500 ? dr.status : 500, { error: 'Erreur lors de la vérification des chimis.' });
   }
+  const chargeId = dr.chargeId;
 
   // ── APPEL IA (DeepSeek seul ; 1 essai + 1 retry si le temps le permet) ────
   const prompt = buildPrompt(text);
@@ -137,12 +118,13 @@ async function handleRequest(event, allowOrigin) {
 
   if (!result) {
     // Échec total : remboursement unique.
-    try { await userRef.update({ credits: admin.firestore.FieldValue.increment(DOC_COST) }); } catch (refundErr) { console.error('analyzeDocument — remboursement échoué', uid); }
+    await _credits.failAndRefund(uid, chargeId, 'ai_failed');
     console.error('analyzeDocument — IA en échec :', lastError && lastError.message);
     await logUsage(uid, 'refunded', text.length);
     return reply(502, { error: 'ai_failed', refunded: true, message: 'L’analyse IA a échoué. Vos chimis ont été remboursés.' });
   }
 
+  await _credits.recordResult(uid, chargeId, true, { direct: true });
   await logUsage(uid, 'charged', text.length);
   return reply(200, { theme: result.theme, general: result.general, specific: result.specific, cost: DOC_COST });
 }

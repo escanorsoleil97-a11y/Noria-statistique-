@@ -1,0 +1,9 @@
+User-agent: *
+Allow: /
+Disallow: /diag.html
+Disallow: /diagnostic.html
+Disallow: /repondre.html
+Disallow: /upgrade.html
+Disallow: /upgrade-groupe.html
+Disallow: /paiement.html
+Disallow: /.netlify/

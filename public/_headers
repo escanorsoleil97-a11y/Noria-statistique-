@@ -22,6 +22,16 @@
   Cache-Control: no-cache
 /index.html
   Cache-Control: no-cache
+/design-system.css
+  Cache-Control: no-cache
+/humanize-pages.css
+  Cache-Control: no-cache
+/legal.css
+  Cache-Control: no-cache
+/humanize.css
+  Cache-Control: no-cache
+/humanize.js
+  Cache-Control: no-cache
 /version.json
   Cache-Control: no-store, no-cache, must-revalidate
 
@@ -40,3 +50,16 @@
   X-Robots-Tag: noindex, nofollow, noarchive
 /repondre.html
   Cache-Control: no-cache
+
+/diag.html
+  X-Robots-Tag: noindex, nofollow
+/diagnostic.html
+  X-Robots-Tag: noindex, nofollow
+/repondre.html
+  X-Robots-Tag: noindex, nofollow
+/upgrade.html
+  X-Robots-Tag: noindex, nofollow
+/upgrade-groupe.html
+  X-Robots-Tag: noindex, nofollow
+/paiement.html
+  X-Robots-Tag: noindex, nofollow
