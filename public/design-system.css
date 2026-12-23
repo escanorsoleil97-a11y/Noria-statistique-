@@ -1,304 +1,104 @@
-/* ══════════════════════════════════════════════════════════════════════════════
-   Noria — design system (couche finale)
-   ──────────────────────────────────────────────────────────────────────────────
-   Chargé EN DERNIER (voir index.html) : il harmonise l'existant sans réécrire les
-   27 blocs de styles historiques. Pour revenir en arrière, il suffit de retirer
-   la balise <link> : rien d'autre ne dépend de ce fichier.
-
-   1. Jetons (couleurs, espacements 4 px, rayons, typographie, hauteurs)
-   2. Base : polices des contrôles, focus, mouvement réduit
-   3. Composants : boutons, champs, cartes, retour, puces
-   4. Structure : en-tête, bandeau « parcours », accueil, étapier
-   5. Mobile / tablette
-   ══════════════════════════════════════════════════════════════════════════════ */
-
-/* ── 1. Jetons ───────────────────────────────────────────────────────────── */
-:root {
-  /* Couleurs : mêmes valeurs que le thème clair existant (aucun changement d'identité) */
-  --ds-primary: #1f5ee0;
-  --ds-primary-hover: #1d4ed8;
-  --ds-primary-soft: #eaf1ff;
-  --ds-ink: #0f172a;
-  --ds-ink-2: #334155;
-  --ds-muted: #64748b;
-  --ds-line: #dbe6f3;
-  --ds-line-strong: #c7d7ea;
-  --ds-bg: #f0f7ff;
-  --ds-surface: #ffffff;
-  --ds-surface-2: #f5f9ff;
-  --ds-danger: #dc2626;
-
-  /* Espacement : échelle de 4 px */
-  --sp-1: 4px;  --sp-2: 8px;  --sp-3: 12px; --sp-4: 16px;
-  --sp-5: 20px; --sp-6: 24px; --sp-8: 32px;
-
-  /* Rayons */
-  --r-sm: 8px; --r-md: 10px; --r-lg: 14px; --r-xl: 18px; --r-pill: 999px;
-
-  /* Typographie : 12 px minimum pour tout texte lisible */
-  --fs-xs: 0.75rem;   /* 12 px : métadonnées */
-  --fs-sm: 0.8125rem; /* 13 px : boutons compacts, libellés */
-  --fs-base: 0.875rem;/* 14 px : texte courant, champs */
-  --fs-md: 1rem;      /* 16 px */
-  --fs-lg: 1.125rem;  /* 18 px : titres de carte */
-
-  /* Hauteurs de contrôles */
-  --h-sm: 32px; --h-md: 40px; --h-lg: 48px;
-
-  --ds-focus: 0 0 0 3px rgba(37, 99, 235, .28);
-  --ds-shadow-1: 0 1px 2px rgba(15, 23, 42, .06);
-  --ds-shadow-2: 0 4px 14px rgba(37, 99, 235, .07);
+/* Couleurs d'origine PWA : actives seulement avec html[data-couleurs="pwa"] */
+:root{--sp-1:4px;--sp-2:8px;--sp-3:12px;--sp-4:16px;--sp-5:20px;--sp-6:24px;--sp-8:32px;--r-sm:8px;--r-md:10px;--r-lg:14px;--r-xl:18px;--r-pill:999px;--fs-xs:0.75rem;--fs-sm:0.8125rem;--fs-base:0.875rem;--fs-md:1rem;--fs-lg:1.125rem;--h-sm:32px;--h-md:40px;--h-lg:48px}
+html[data-couleurs="pwa"]:root{--ds-primary:#1f5ee0;--ds-primary-hover:#1d4ed8;--ds-primary-soft:#eaf1ff;--ds-ink:#0f172a;--ds-ink-2:#334155;--ds-muted:#64748b;--ds-line:#dbe6f3;--ds-line-strong:#c7d7ea;--ds-bg:#f0f7ff;--ds-surface:#ffffff;--ds-surface-2:#f5f9ff;--ds-danger:#dc2626;--ds-focus:0 0 0 3px rgba(37, 99, 235, .28);--ds-shadow-1:0 1px 2px rgba(15, 23, 42, .06);--ds-shadow-2:0 4px 14px rgba(37, 99, 235, .07)}
+button, input, select, textarea{font-family:inherit}
+:focus-visible{outline-offset:2px}
+html[data-couleurs="pwa"] :focus-visible{outline:2px solid var(--ds-primary)}
+input:focus-visible, select:focus-visible, textarea:focus-visible{outline:none}
+html[data-couleurs="pwa"] input:focus-visible, html[data-couleurs="pwa"] select:focus-visible, html[data-couleurs="pwa"] textarea:focus-visible{border-color:var(--ds-primary) !important;box-shadow:var(--ds-focus)}
+@media (prefers-reduced-motion: reduce){
+*, *::before, *::after{animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important;scroll-behavior:auto !important}
 }
-
-/* ── 2. Base ─────────────────────────────────────────────────────────────── */
-/* Les <button>, <input>… n'héritent pas de la police par défaut (ils restaient en Arial :
-   cartes d'accueil, boutons de retour, étapes…). Une seule famille pour toute l'interface. */
-button, input, select, textarea { font-family: inherit; }
-
-/* Focus clavier visible et identique partout */
-:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 2px; }
-input:focus-visible, select:focus-visible, textarea:focus-visible {
-  outline: none;
-  border-color: var(--ds-primary) !important;
-  box-shadow: var(--ds-focus);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: .01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: .01ms !important;
-    scroll-behavior: auto !important;
-  }
-}
-
-/* ── 3. Composants ───────────────────────────────────────────────────────── */
-/* Boutons : mêmes hauteurs, rayon, police et centrage de l'icône */
-.btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--sp-2);
-  min-height: var(--h-md);
-  padding: 0 var(--sp-4);
-  border-radius: var(--r-md);
-  font-family: inherit;
-  font-size: var(--fs-base);
-  font-weight: 600;
-  line-height: 1.2;
-  text-align: center;
-  cursor: pointer;
-  transition: background-color .15s, border-color .15s, box-shadow .15s, color .15s;
-}
-.btn-sm {
-  min-height: var(--h-sm);
-  padding: 0 var(--sp-3) !important;
-  font-size: var(--fs-sm) !important;
-  border-radius: var(--r-sm) !important;
-}
-.btn:disabled, .btn[disabled] { opacity: .55; cursor: not-allowed; box-shadow: none; }
-.btn-primary:hover:not(:disabled) { background: var(--ds-primary-hover) !important; }
-
-/* Bouton « Mon compte » : il était violet (#6366f1→#a855f7), seule couleur hors identité bleue */
-#accountMenu > .btn {
-  background: var(--ds-primary) !important;
-  color: #fff !important;
-  border: 1px solid transparent !important;
-}
-#accountMenu > .btn:hover { background: var(--ds-primary-hover) !important; }
-
-/* Boutons « retour » : deux styles coexistaient (pilule Arial / rectangle Syne) */
-.sa-back-btn, .btn-back {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-2);
-  min-height: var(--h-sm);
-  padding: 0 var(--sp-3);
-  margin-bottom: var(--sp-3);
-  border-radius: var(--r-md) !important;
-  font-family: inherit;
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  background: var(--ds-surface) !important;
-  color: var(--ds-ink-2) !important;
-  border: 1px solid var(--ds-line-strong) !important;
-  transition: background-color .15s, border-color .15s, color .15s;
-}
-.sa-back-btn:hover, .btn-back:hover {
-  background: var(--ds-primary-soft) !important;
-  color: var(--ds-primary) !important;
-  border-color: var(--ds-primary) !important;
-}
-#sa-context-backbar { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
-#sa-context-backbar .sa-back-btn { margin-bottom: var(--sp-2); }
-/* La barre de contexte (← Labo Statistique · Accueil) est injectée sur chaque onglet de recherche et
-   double le bouton « Retour au Labo Statistique » du même onglet : on n'affiche qu'une seule rangée. */
-.tab-content:has(> #sa-context-backbar) > .btn-back { display: none; }
-
-/* Champs : hauteur, rayon et police identiques (hors champs compacts stylés en ligne) */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:var(--sp-2);min-height:var(--h-md);padding:0 var(--sp-4);font-family:inherit;font-size:var(--fs-base);font-weight:600;line-height:1.2;text-align:center;cursor:pointer;transition:background-color .15s, border-color .15s, box-shadow .15s, color .15s}
+html[data-couleurs="pwa"] .btn{border-radius:var(--r-md)}
+.btn-sm{min-height:var(--h-sm);padding:0 var(--sp-3) !important;font-size:var(--fs-sm) !important}
+html[data-couleurs="pwa"] .btn-sm{border-radius:var(--r-sm) !important}
+.btn:disabled, .btn[disabled]{opacity:.55;cursor:not-allowed}
+html[data-couleurs="pwa"] .btn:disabled, html[data-couleurs="pwa"] .btn[disabled]{box-shadow:none}
+html[data-couleurs="pwa"] .btn-primary:hover:not(:disabled){background:var(--ds-primary-hover) !important}
+html[data-couleurs="pwa"] #accountMenu > .btn{background:var(--ds-primary) !important;color:#fff !important;border:1px solid transparent !important}
+html[data-couleurs="pwa"] #accountMenu > .btn:hover{background:var(--ds-primary-hover) !important}
+.sa-back-btn, .btn-back{display:inline-flex;align-items:center;gap:var(--sp-2);min-height:var(--h-sm);padding:0 var(--sp-3);margin-bottom:var(--sp-3);font-family:inherit;font-size:var(--fs-sm);font-weight:600;transition:background-color .15s, border-color .15s, color .15s}
+html[data-couleurs="pwa"] .sa-back-btn, html[data-couleurs="pwa"] .btn-back{border-radius:var(--r-md) !important;background:var(--ds-surface) !important;color:var(--ds-ink-2) !important;border:1px solid var(--ds-line-strong) !important}
+html[data-couleurs="pwa"] .sa-back-btn:hover, html[data-couleurs="pwa"] .btn-back:hover{background:var(--ds-primary-soft) !important;color:var(--ds-primary) !important;border-color:var(--ds-primary) !important}
+#sa-context-backbar{display:flex;flex-wrap:wrap;gap:var(--sp-2)}
+#sa-context-backbar .sa-back-btn{margin-bottom:var(--sp-2)}
+.tab-content:has(> #sa-context-backbar) > .btn-back{display:none}
 input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]):not([style]),
-select:not([style]) {
-  min-height: var(--h-md);
-  border-radius: var(--r-md);
-  font-size: var(--fs-base);
+select:not([style]){min-height:var(--h-md);font-size:var(--fs-base)}
+html[data-couleurs="pwa"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]):not([style]), html[data-couleurs="pwa"] select:not([style]){border-radius:var(--r-md)}
+textarea:not([style]){font-size:var(--fs-base)}
+html[data-couleurs="pwa"] textarea:not([style]){border-radius:var(--r-md)}
+html[data-couleurs="pwa"] .card, html[data-couleurs="pwa"] .tab-content .card{border-radius:var(--r-lg) !important}
+html[data-couleurs="pwa"] .ns-tool-card, html[data-couleurs="pwa"] .ns-workflow, html[data-couleurs="pwa"] .sa-space-card, html[data-couleurs="pwa"] .sa-choice-card{border-radius:var(--r-lg)}
+.ns-tool-card{font-family:inherit}
+.ns-tool-card:focus-visible{outline-offset:2px}
+html[data-couleurs="pwa"] .ns-tool-card:focus-visible{outline:2px solid var(--ds-primary)}
+#app-version-badge{padding:2px 8px !important;opacity:.8 !important;font-size:12px !important}
+html[data-couleurs="pwa"] #app-version-badge{background:var(--ds-surface) !important;border:1px solid var(--ds-line) !important;border-radius:var(--r-pill) !important;color:var(--ds-muted) !important}
+label > input[type="checkbox"], label > input[type="radio"]{display:inline-block;width:auto;min-height:0;margin:0 var(--sp-2) 0 0;vertical-align:middle}
+input[type="color"]{padding:3px;min-width:48px;height:var(--h-md);cursor:pointer}
+html[data-couleurs="pwa"] input[type="color"]{border-radius:var(--r-md)}
+body:has(#sa-float-switch.on) #sa-guide-fab{bottom:calc(76px + env(safe-area-inset-bottom, 0px))}
+.main-content > header{min-height:64px;height:auto;flex-wrap:wrap;gap:var(--sp-2) var(--sp-4);padding-top:var(--sp-2);padding-bottom:var(--sp-2);margin-bottom:var(--sp-4)}
+html[data-couleurs="pwa"] .main-content > header{border-radius:var(--r-lg)}
+.main-content > header .export-group{flex-wrap:wrap;justify-content:flex-end}
+.noria-analysis-flow{backdrop-filter:none;top:76px}
+html[data-couleurs="pwa"] .noria-analysis-flow{background:var(--ds-surface);border:1px solid var(--ds-line-strong);border-radius:var(--r-lg);box-shadow:var(--ds-shadow-2)}
+html[data-couleurs="pwa"] .noria-flow-title{color:var(--ds-ink)}
+html[data-couleurs="pwa"] .noria-flow-sub, html[data-couleurs="pwa"] .noria-flow-note{color:var(--ds-muted)}
+html[data-couleurs="pwa"] .noria-flow-note strong{color:var(--ds-ink)}
+html[data-couleurs="pwa"] .noria-flow-step{background:var(--ds-surface-2);border-color:var(--ds-line);border-radius:var(--r-md);color:var(--ds-ink-2)}
+.noria-flow-step .lbl{font-size:var(--fs-xs)}
+.noria-flow-steps{grid-template-columns:repeat(auto-fit, minmax(104px, 1fr))}
+html[data-couleurs="pwa"] .noria-flow-step.active{background:var(--ds-primary-soft);border-color:var(--ds-primary);color:var(--ds-primary)}
+.ns-primary-action, .ns-secondary-action{display:inline-flex;align-items:center;justify-content:center;gap:var(--sp-2);min-height:var(--h-lg);padding:0 var(--sp-5);font-family:inherit;font-size:var(--fs-base)}
+html[data-couleurs="pwa"] .ns-primary-action, html[data-couleurs="pwa"] .ns-secondary-action{border-radius:var(--r-md)}
+.ns-primary-action span{margin-right:0}
+@media (max-width: 1024px){
+.noria-analysis-flow{position:static}
 }
-textarea:not([style]) { border-radius: var(--r-md); font-size: var(--fs-base); }
-
-/* Cartes : un seul rayon et une seule ombre (16 px / 13 px / 6 px cohabitaient) */
-.card, .tab-content .card { border-radius: var(--r-lg) !important; }
-.ns-tool-card, .ns-workflow, .sa-space-card, .sa-choice-card { border-radius: var(--r-lg); }
-.ns-tool-card { font-family: inherit; }
-.ns-tool-card:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 2px; }
-
-/* Puce de la pastille de version : discrète mais lisible, sans texte flottant sur le contenu */
-#app-version-badge {
-  background: var(--ds-surface) !important;
-  border: 1px solid var(--ds-line) !important;
-  border-radius: var(--r-pill) !important;
-  padding: 2px 8px !important;
-  opacity: .8 !important;
-  color: var(--ds-muted) !important;
-  font-size: 12px !important;
-}
-
-/* Cases à cocher / boutons radio : ils s'affichaient en bloc centré AU-DESSUS de leur libellé */
-label > input[type="checkbox"], label > input[type="radio"] {
-  display: inline-block;
-  width: auto;
-  min-height: 0;
-  margin: 0 var(--sp-2) 0 0;
-  vertical-align: middle;
-}
-/* Sélecteur de couleur : le remplissage des champs le réduisait à un trait de 3 px */
-input[type="color"] {
-  padding: 3px;
-  min-width: 48px;
-  height: var(--h-md);
-  border-radius: var(--r-md);
-  cursor: pointer;
-}
-
-/* Bouton « Guide » : remonte au-dessus de la barre flottante du bas quand elle est affichée
-   (les deux se superposaient et masquaient le dernier onglet de la barre) */
-body:has(#sa-float-switch.on) #sa-guide-fab { bottom: calc(76px + env(safe-area-inset-bottom, 0px)); }
-
-/* ── 4. Structure ────────────────────────────────────────────────────────── */
-/* En-tête : hauteur libre (il peut passer sur 2 lignes sans déborder), coins et marge alignés sur les cartes */
-.main-content > header {
-  min-height: 64px;
-  height: auto;
-  flex-wrap: wrap;
-  gap: var(--sp-2) var(--sp-4);
-  padding-top: var(--sp-2);
-  padding-bottom: var(--sp-2);
-  border-radius: var(--r-lg);
-  margin-bottom: var(--sp-4);
-}
-.main-content > header .export-group { flex-wrap: wrap; justify-content: flex-end; }
-
-/* Bandeau « Parcours d'analyse » : conçu pour un thème sombre (fond marine) mais son texte suivait le
-   thème clair (texte sombre sur fond sombre, titre illisible). Aligné sur les cartes claires. */
-.noria-analysis-flow {
-  background: var(--ds-surface);
-  border: 1px solid var(--ds-line-strong);
-  border-radius: var(--r-lg);
-  box-shadow: var(--ds-shadow-2);
-  backdrop-filter: none;
-  top: 76px; /* sous l'en-tête collant (64 px + marge) */
-}
-.noria-flow-title { color: var(--ds-ink); }
-.noria-flow-sub, .noria-flow-note { color: var(--ds-muted); }
-.noria-flow-note strong { color: var(--ds-ink); }
-.noria-flow-step {
-  background: var(--ds-surface-2);
-  border-color: var(--ds-line);
-  border-radius: var(--r-md);
-  color: var(--ds-ink-2);
-}
-.noria-flow-step .lbl { font-size: var(--fs-xs); }
-/* 8 étapes visibles pour une grille codée à 7 colonnes : « Exports » tombait seule sur une 2e ligne */
-.noria-flow-steps { grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); }
-.noria-flow-step.active { background: var(--ds-primary-soft); border-color: var(--ds-primary); color: var(--ds-primary); }
-
-/* Accueil : boutons d'action alignés sur la hauteur des contrôles */
-.ns-primary-action, .ns-secondary-action {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--sp-2);
-  min-height: var(--h-lg);
-  padding: 0 var(--sp-5);
-  border-radius: var(--r-md);
-  font-family: inherit;
-  font-size: var(--fs-base);
-}
-.ns-primary-action span { margin-right: 0; }
-
-/* ── 5. Tablette / mobile ────────────────────────────────────────────────── */
-@media (max-width: 1024px) {
-  /* L'en-tête ne tient plus sur une ligne en permanence : le bandeau ne peut plus se coller dessous */
-  .noria-analysis-flow { position: static; }
-}
-
-@media (max-width: 768px) {
-  .noria-flow-steps { grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); }
-  .main-content > header {
-    padding: var(--sp-2) var(--sp-3);
-    min-height: 56px;
-    border-radius: var(--r-md);
-    margin-bottom: var(--sp-3);
-  }
-  .main-content > header .export-group { width: 100%; gap: var(--sp-2); justify-content: space-between; }
-  .main-content > header .export-group > * { min-width: 0; }
-  #accountMenu > .btn { min-width: 0 !important; }
-
-  /* Saisie : 16 px évite le zoom automatique d'iOS au focus */
-  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]):not([style]),
-  select:not([style]), textarea:not([style]) { font-size: 16px; }
-
-  /* Rangées « titre + actions » : passent à la ligne au lieu d'écraser le titre */
-  .tab-content div[style*="display:flex"][style*="space-between"],
+@media (max-width: 768px){
+.noria-flow-steps{grid-template-columns:repeat(auto-fit, minmax(72px, 1fr))}
+.main-content > header{padding:var(--sp-2) var(--sp-3);min-height:56px;margin-bottom:var(--sp-3)}
+html[data-couleurs="pwa"] .main-content > header{border-radius:var(--r-md)}
+.main-content > header .export-group{width:100%;gap:var(--sp-2);justify-content:space-between}
+.main-content > header .export-group > *{min-width:0}
+#accountMenu > .btn{min-width:0 !important}
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]):not([style]),
+  select:not([style]), textarea:not([style]){font-size:16px}
+.tab-content div[style*="display:flex"][style*="space-between"],
   .tab-content div[style*="display: flex"][style*="space-between"] ,
-  .card-title { flex-wrap: wrap; gap: var(--sp-2); }
-  .card-title > div { flex: 1 1 100%; }
-
-  /* Étapier d'accueil : 2 × 2 sans flèches (la grille « 1fr 12px 1fr » plaçait les flèches de travers) */
-  .ns-workflow { grid-template-columns: 1fr 1fr; gap: var(--sp-3); padding: var(--sp-3); }
-  .ns-workflow > i { display: none !important; }
-  .ns-workflow > div { grid-column: auto !important; grid-row: auto !important; grid-template-columns: 28px 1fr; column-gap: var(--sp-2); }
-  .ns-workflow > div span { width: 28px; height: 28px; font-size: var(--fs-xs); }
-  .ns-workflow b { font-size: var(--fs-sm); }
-  .ns-workflow small { font-size: var(--fs-xs); }
-
-  .ns-hero-actions { gap: var(--sp-2); }
-  .ns-hero-actions > button { flex: 1 1 100%; }
-
-  /* Pastille de version : ne recouvre plus le contenu (elle reste accessible en bas de page) */
-  #app-version-badge { bottom: calc(env(safe-area-inset-bottom, 0px) + 6px) !important; left: 8px !important; }
+  .card-title{flex-wrap:wrap;gap:var(--sp-2)}
+.card-title > div{flex:1 1 100%}
+.ns-workflow{grid-template-columns:1fr 1fr;gap:var(--sp-3);padding:var(--sp-3)}
+.ns-workflow > i{display:none !important}
+.ns-workflow > div{grid-column:auto !important;grid-row:auto !important;grid-template-columns:28px 1fr;column-gap:var(--sp-2)}
+.ns-workflow > div span{width:28px;height:28px;font-size:var(--fs-xs)}
+.ns-workflow b{font-size:var(--fs-sm)}
+.ns-workflow small{font-size:var(--fs-xs)}
+.ns-hero-actions{gap:var(--sp-2)}
+.ns-hero-actions > button{flex:1 1 100%}
+#app-version-badge{bottom:calc(env(safe-area-inset-bottom, 0px) + 6px) !important;left:8px !important}
 }
-
-/* En-tête étroit : ligne 1 = menu + titre + compte ; ligne 2 = crédits + exports (pleine largeur) */
-@media (max-width: 560px) {
-  .main-content > header .export-group { display: contents !important; }
-  .main-content > header > div:first-child { flex: 1 1 0; min-width: 0; }
-  .main-content > header #pageTitle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1rem !important; }
-  .main-content > header #accountMenu { order: 2; flex: 0 0 auto; }
-  .main-content > header #headerUserName { display: none; } /* icône seule : le nom complet reste dans le menu (aria-label ajouté) */
-  /* rupture de ligne explicite entre « menu · titre · compte » et « crédits · exports » */
-  .main-content > header::after { content: ""; order: 3; flex: 0 0 100%; height: 0; margin: -4px 0; }
-  .main-content > header #headerCreditsBadge { order: 4; flex: 0 0 auto; }
-  .main-content > header .export-group > .export-dropdown:not(#accountMenu) { order: 5; flex: 1 1 0; min-width: 0; }
-  .main-content > header .export-group > .export-dropdown:not(#accountMenu) > .btn { width: 100%; }
+@media (max-width: 560px){
+.main-content > header .export-group{display:contents !important}
+.main-content > header > div:first-child{flex:1 1 0;min-width:0}
+.main-content > header #pageTitle{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:1rem !important}
+.main-content > header #accountMenu{order:2;flex:0 0 auto}
+.main-content > header #headerUserName{display:none}
+.main-content > header::after{content:"";order:3;flex:0 0 100%;height:0;margin:-4px 0}
+.main-content > header #headerCreditsBadge{order:4;flex:0 0 auto}
+.main-content > header .export-group > .export-dropdown:not(#accountMenu){order:5;flex:1 1 0;min-width:0}
+.main-content > header .export-group > .export-dropdown:not(#accountMenu) > .btn{width:100%}
 }
-
-/* Cibles tactiles : 44 px minimum sur écran tactile */
-@media (pointer: coarse) {
-  .btn, .sa-back-btn, .btn-back, .nav-item, .ns-tool-card { min-height: 44px; }
-  .btn-sm { min-height: 40px; }
+@media (pointer: coarse){
+.btn, .sa-back-btn, .btn-back, .nav-item, .ns-tool-card{min-height:44px}
+.btn-sm{min-height:40px}
 }
-
-/* Sélecteur de devise (onglet Tarifs) : largeur bornée, aligné sur le contenu */
 #curBar{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-2) var(--sp-3);padding:0 var(--sp-2) var(--sp-3)}
 #curBar select{width:auto !important;min-width:220px;max-width:100%}
 #curBar span{flex-basis:100%}
-@media (max-width:560px){#curBar select{flex:1 1 100%}}
+@media (max-width:560px){
+#curBar select{flex:1 1 100%}
+}
