@@ -31,14 +31,15 @@
 <h2>1. Qui est responsable de vos données ?</h2>
 <p>Pour les données de votre compte, de votre usage du Service et de vos paiements, le responsable du traitement est l’éditeur de la plateforme Noria Statistique (« nous »), activité exercée à titre individuel (adresse communiquée sur demande). Contact pour toute question sur vos données : <a href="mailto:noriastatistique@gmail.com">noriastatistique@gmail.com</a>.</p>
 <p>Pour les réponses recueillies par un <b>Questionnaire</b>, l’<b>Auteur</b> du questionnaire est responsable du traitement ; nous intervenons comme prestataire technique pour son compte  (voir section 9).</p>
-<p>Cette politique s’inscrit dans le cadre de la loi camerounaise n° 2024/017 du 23 décembre 2024 relative à la protection des données à caractère personnel et de la loi n° 2010/012 du 21 décembre 2010 relative à la cybersécurité et à la cybercriminalité.</p>
+<p>Noria Statistique est un service accessible à l’international. Ses traitements respectent les lois applicables, notamment la loi camerounaise n° 2024/017 du 23 décembre 2024 relative à la protection des données à caractère personnel, la loi n° 2010/012 du 21 décembre 2010 relative à la cybersécurité et à la cybercriminalité et, le cas échéant, les lois du pays des utilisateurs et des répondants. Elle s’inspire également des principes internationaux de protection des données (transparence, sécurité, droits des personnes).</p>
+<p>L’auteur d’un questionnaire est responsable de son enquête. Il doit respecter les règles de son pays et de celui des répondants, y compris les déclarations ou autorisations requises.</p>
 
 <h2>2. Données que nous traitons</h2>
 <div class="table-wrap"><table>
 <tr><th>Catégorie</th><th>Exemples</th></tr>
-<tr><td>Compte et identification</td><td>Adresse e-mail, mot de passe (géré par Firebase Authentication, jamais lisible par nous), méthode de connexion (e-mail ou Google), matricule interne, profil déclaré (étudiant, chercheur, enseignant…), preuve d’acceptation des CGU et de la présente politique (version, date).</td></tr>
+<tr><td>Compte et identification</td><td>Adresse e-mail, mot de passe (géré par notre prestataire d’authentification, jamais lisible par nous), méthode de connexion (e-mail ou Google), matricule interne, profil déclaré (étudiant, chercheur, enseignant…), preuve d’acceptation des CGU et de la présente politique (version, date).</td></tr>
 <tr><td>Utilisation du Service</td><td>Forfait, solde et consommation de chimis, historique d’actions, journaux techniques, source d’arrivée (ex. lien partagé).</td></tr>
-<tr><td>Sécurité et lutte contre la fraude</td><td>Empreintes et informations d’appareils utilisés pour se connecter, adresse IP (traitée de façon temporaire par les services de sécurité et de limitation de débit), contrôles anti-robot (Cloudflare Turnstile, Google reCAPTCHA / Firebase App Check).</td></tr>
+<tr><td>Sécurité et lutte contre la fraude</td><td>Empreintes et informations d’appareils utilisés pour se connecter, adresse IP (traitée de façon temporaire par les services de sécurité et de limitation de débit), contrôles anti-robot (dont Google reCAPTCHA).</td></tr>
 <tr><td>Contenus et données de recherche</td><td>Fichiers Excel/CSV/Word importés, variables, résultats statistiques, textes soumis aux fonctions d’IA (protocoles, mémoires, discussions…), fichiers déposés dans les Missions, messages échangés avec l’équipe.</td></tr>
 <tr><td>Paiements</td><td>Référence de transaction, montant, forfait ou pack acheté, statut. Les numéros de compte de monnaie mobile et les identifiants de paiement sont traités par le prestataire de paiement et l’opérateur, pas par nous.</td></tr>
 <tr><td>Parrainage et programme ambassadeur</td><td>Code de parrainage, filleuls rattachés, bonus et commissions.</td></tr>
@@ -61,14 +62,15 @@
 <h2>4. Qui reçoit vos données ?</h2>
 <p>Nous faisons appel à des prestataires techniques, uniquement pour fournir le Service demandé :</p>
 <div class="table-wrap"><table>
-<tr><th>Prestataire</th><th>Rôle</th><th>Pays / localisation indicative</th></tr>
-<tr><td>Google (Firebase Authentication, Firestore, Google Sign-In, reCAPTCHA, App Check)</td><td>Comptes, base de données, connexion, protection anti-abus</td><td>États-Unis / région de la base selon la configuration du prestataire</td></tr>
-<tr><td>Netlify et Cloudflare (Pages, Turnstile)</td><td>Hébergement du site et des fonctions serveur, protection anti-robot</td><td>États-Unis et réseau mondial</td></tr>
-<tr><td>Cloudinary</td><td>Stockage sécurisé de fichiers (Missions, banque d’épreuves)</td><td>selon la configuration du prestataire</td></tr>
-<tr><td>Fournisseurs d’IA : Anthropic, Google (Gemini), Mistral AI, DeepSeek, Groq, Cerebras, OpenRouter</td><td>Traitement des textes et extraits de données que vous soumettez à une fonction d’IA ; l’un de ces fournisseurs est utilisé selon la disponibilité</td><td>États-Unis, Union européenne et, pour l’un d’eux, Chine </td></tr>
-<tr><td>Notch Pay, Monetbil, EasyTransact, MTN Mobile Money, Orange Money</td><td>Paiements</td><td>Pays des prestataires</td></tr>
-<tr><td>Resend (ou prestataire d’e-mail équivalent)</td><td>Envoi d’e-mails de service (notifications de Missions)</td><td>États-Unis selon la configuration du prestataire</td></tr>
-</table></div>
+<tr><th>Catégorie</th><th>Rôle</th><th>Pays / localisation indicative</th></tr>
+<tr><td>Comptes et base de données</td><td>Connexion, enregistrement des données, protection anti-abus (dont reCAPTCHA)</td><td>États-Unis / selon la configuration du prestataire</td></tr>
+<tr><td>Hébergement</td><td>Site, fonctions serveur, protection anti-robot</td><td>États-Unis et réseau mondial</td></tr>
+<tr><td>Stockage de fichiers</td><td>Fichiers des Missions, banque d’épreuves</td><td>Selon la configuration du prestataire</td></tr>
+<tr><td>Intelligence artificielle</td><td>Textes et extraits de données que vous soumettez à une fonction d’IA</td><td>États-Unis, Union européenne et, pour l’un des prestataires, Chine</td></tr>
+<tr><td>Paiement</td><td>Traitement des paiements</td><td>Pays des prestataires</td></tr>
+<tr><td>E-mail</td><td>Messages de service</td><td>États-Unis / selon la configuration du prestataire</td></tr>
+</table>
+<p>La liste nominative de nos prestataires est disponible sur demande.</p></div>
 <p><b>Accès humain :</b> les membres de l’équipe habilités (analystes, administrateurs) peuvent consulter les informations nécessaires à une Mission que vous avez commandée (formulaire, fichier fourni, messages). Votre identité (e-mail, téléphone) n’est pas communiquée aux analystes, qui voient un alias, et inversement l’identité des analystes ne vous est pas communiquée.</p>
 
 <h2>5. Transferts hors du Cameroun</h2>
@@ -103,7 +105,7 @@
 <p>Nous utilisons le stockage local de votre navigateur (localStorage / sessionStorage) et des cookies techniques strictement nécessaires : maintien de la session, préférences d’affichage, brouillons de réponses, protection anti-robot. Nous n’utilisons pas de cookies publicitaires. </p>
 
 <h2>11. Sécurité et incidents</h2>
-<p>Nous appliquons des mesures de sécurité adaptées : chiffrement des échanges (HTTPS), authentification gérée par Firebase, règles d’accès strictes à la base de données, opérations sensibles réalisées uniquement côté serveur, vérifications anti-abus, journalisation. Aucune mesure n’est infaillible. En cas de violation de données susceptible d’affecter vos droits, nous informons l’Autorité et les personnes concernées dans les conditions prévues par la loi.</p>
+<p>Nous appliquons des mesures de sécurité adaptées : chiffrement des échanges (HTTPS), authentification gérée par un prestataire spécialisé, règles d’accès strictes à la base de données, opérations sensibles réalisées uniquement côté serveur, vérifications anti-abus, journalisation. Aucune mesure n’est infaillible. En cas de violation de données susceptible d’affecter vos droits, nous informons l’Autorité et les personnes concernées dans les conditions prévues par la loi.</p>
 
 <h2>12. Mineurs</h2>
 <p>Le Service s’adresse aux étudiants et aux professionnels. Si vous êtes mineur au sens de la loi applicable, vous ne devez l’utiliser qu’avec l’autorisation de votre représentant légal. Nous ne collectons pas sciemment de données de mineurs sans cette autorisation.</p>
