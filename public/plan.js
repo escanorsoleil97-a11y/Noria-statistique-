@@ -97,7 +97,7 @@
 
   const table = (head, rows) => `<table border="1" cellpadding="4" style="border-collapse:collapse;width:100%"><tr>${head.map(h => `<th>${esc(h)}</th>`).join('')}</tr>${rows.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</table>`;
 
-  function document_(dv, factors) {
+  function document_(dv, factors, titles, short, left) {
     let n = 0, fig = 0, html = '';
     const found = [], note = (f, test, p) => found.push([f, test, pv(p), p < .05 ? 'Association significative' : 'Non significative']);
     const figure = (name, rows) => {
@@ -109,7 +109,8 @@
       html += `<p><img width="600" height="${c.height}" src="${c.toDataURL('image/png')}" alt="Figure ${++fig}"></p><p><b>Figure ${fig} : Répartition selon ${esc(name)}</b></p>`;
     };
     const num = name => COLS.find(c => c.name === name).type === 'num';
-    const add = (title, head, rows, text) => { n++; html += `<p><b>Tableau ${n} : ${esc(title)}</b></p>${table(head, rows)}<p><i>Interprétation :</i> Le tableau ${n} ${esc(text)}</p>`; };
+    const add = (title, head, rows, text, more) => {
+      if (more && !short) text += ' ' + more; n++; html += `<div class="bl"><p><b>Tableau ${n} : ${esc(title)}</b></p>${table(head, rows)}<p><i>Interprétation :</i> <span class="it" contenteditable="true">Le tableau ${n} ${esc(text)}</span></p></div>`; };
     const describe = name => {
       if (num(name)) {
         const x = col(name).map(v => noriaParseNum(v)).filter(isFinite), m = x.reduce((a, b) => a + b, 0) / x.length;
@@ -118,8 +119,8 @@
       } else {
         const x = col(name).filter(v => v !== null), rows = levels(name).map(l => { const k = x.filter(v => v === l).length; return [l, k, fr(100 * k / x.length)]; });
         const top = rows.slice().sort((a, b) => b[1] - a[1])[0];
-        add(`Répartition selon ${name}`, ['Modalité', 'n', '%'], rows, `montre que « ${top[0]} » est la modalité la plus fréquente (${top[2]} %, n = ${x.length}).`);
-        if (rows.length >= 2 && rows.length <= 8) figure(name, rows);
+        add(`Répartition selon ${name}`, ['Modalité', 'n', '%'], rows, `montre que « ${top[0]} » est la modalité la plus fréquente (${top[2]} %, n = ${x.length}).`, `La répartition détaillée est la suivante : ${rows.map(r => `${r[0]} : ${r[1]} (${r[2]} %)`).join(' ; ')}.`);
+        if (rows.length >= 2 && rows.length <= 8 && (!short || fig < 3)) figure(name, rows);
       }
     };
     const cross = f => {
@@ -155,22 +156,17 @@
         extra = ` OR brut de « ${D[0]} » pour « ${L[0]} » contre « ${L[1]} » : ${fr(o.or, 2)} (IC à 95 % : ${fr(o.lo, 2)} - ${fr(o.hi, 2)})${o.fix ? ', avec correction d’une case nulle' : ''}.`;
       }
       const verdict = weak ? 'a des effectifs attendus trop faibles : le Khi-deux n’est pas fiable, regroupez des modalités ou utilisez le test exact.' : `${p < .05 ? 'montre une association statistiquement significative' : 'ne montre pas d’association significative'} (${test}, p ${p < .001 ? '' : '= '}${pv(p)}).`;
-      add(`${dv} selon ${f}`, [f, ...D.map(d => `${d} n (%)`)], L.map((l, i) => { const s = t[i].reduce((u, v) => u + v, 0); return [l, ...t[i].map(k => `${k} (${fr(100 * k / s)})`)]; }), verdict + extra);
+      add(`${dv} selon ${f}`, [f, ...D.map(d => `${d} n (%)`)], L.map((l, i) => { const s = t[i].reduce((u, v) => u + v, 0); return [l, ...t[i].map(k => `${k} (${fr(100 * k / s)})`)]; }), verdict + extra, `${L.map((l, i) => { const s = t[i].reduce((u, v) => u + v, 0); return `Pour « ${l} » (n = ${s}) : ${D.map((d, j) => `${fr(100 * t[i][j] / s)} % « ${d} »`).join(', ')}`; }).join('. ')}.`);
     };
     html += `<h1>${esc(val('noriaStudyTheme') || 'Résultats de l’étude')}</h1><p>Effectif : ${DATA.length}</p>`;
     const section = (title, names, fn) => { if (!names.length) return; html += `<h2>${esc(title)}</h2>`; names.forEach(x => { const msg = fn(x); if (msg) html += msg; }); };
-    const soc = factors.filter(f => socio.test(plain(f)));
-    section('Caractéristiques de la population', soc, describe);
-    let rest = factors.filter(f => !soc.includes(f));
-    (root.__statGroups || []).filter(g => g.containerId === 'descContainer').forEach(g => {
-      const names = rest.filter(f => g.keys.includes(f));
-      section(g.title, names, describe);
-      rest = rest.filter(f => !names.includes(f));
-    });
-    section('Variables étudiées', rest, describe);
+    const soc = f => socio.test(plain(f));
+    const heads = [...new Set(factors.map(f => titles[f]))].sort((x, y) => factors.some(f => titles[f] === y && soc(f)) - factors.some(f => titles[f] === x && soc(f)));
+    heads.forEach(h => section(h, factors.filter(f => titles[f] === h), describe));
     section('Variable dépendante', [dv], describe);
-    section(`Facteurs associés à : ${dv}`, factors, cross);
-    if (found.length) add(`Synthèse des associations avec ${dv}`, ['Facteur', 'Test', 'p', 'Résultat'], found, 'résume les croisements. La conclusion sur chaque hypothèse reste à rédiger et valider par l’étudiant.');
+    heads.forEach(h => section(`${h} et ${dv}`, factors.filter(f => titles[f] === h), cross));
+    if (found.length) add(`Synthèse des associations avec ${dv}`, ['Facteur', 'Test', 'p', 'Résultat'], found, 'résume les croisements. La conclusion sur chaque hypothèse reste à rédiger et valider par l’étudiant.', `Proposition de discussion : les facteurs associés sont ${found.filter(r => r[3][0] === 'A').map(r => r[0]).join(', ') || 'aucun'} ; les facteurs sans association significative sont ${found.filter(r => r[3][0] !== 'A').map(r => r[0]).join(', ') || 'aucun'}. Ces associations ne prouvent pas une causalité ; elles sont à comparer avec les études publiées.`);
+    if (left.length) html += `<h2>Variables non retenues</h2>${table(['Variable', 'Raison'], left)}`;
     return html;
   }
 
@@ -184,17 +180,45 @@
     if (!DATA.length) return alert('Chargez d’abord vos données.');
     const c = candidates();
     if (!c.length) return alert('Aucune variable exploitable comme variable dépendante.');
-    $('plPanel').innerHTML = `<label>Variable dépendante (à valider)</label><select id="plDv">${c.map(v => `<option value="${esc(v.name)}">${esc(v.name)} — ${esc(v.why)}</option>`).join('')}</select>
-      <p>Variables à inclure :</p>${COLS.filter(v => !skip.test(plain(v.name)) && (v.type === 'num' || levels(v.name).length <= 8)).map(v => `<label style="display:block"><input type="checkbox" class="plVar" value="${esc(v.name)}" checked style="width:auto"> ${esc(v.name)}</label>`).join('')}
-      <button class="btn btn-primary" id="plGo">Produire les résultats</button><div id="plOut"></div>`;
-    $('plGo').onclick = () => {
-      const dv = $('plDv').value;
-      const factors = [...document.querySelectorAll('.plVar:checked')].map(i => i.value).filter(v => v !== dv);
-      const html = document_(dv, factors);
-      $('plOut').innerHTML = `<button class="btn btn-secondary" id="plDl">Télécharger pour Word</button><div style="overflow-x:auto">${html}</div>`;
+    const usable = COLS.filter(v => !skip.test(plain(v.name)) && (v.type === 'num' || levels(v.name).length <= 8));
+    const auto = (root.__statGroups || []).filter(g => g.containerId === 'descContainer');
+    const head = v => (auto.find(g => g.keys.includes(v)) || {}).title || (root.noriaSectionOf && noriaSectionOf(v)) || (socio.test(plain(v)) ? 'Caractéristiques de la population' : 'Variables étudiées');
+    const words = (val('noriaStudyTheme') + ' ' + val('noriaGeneralObjective') + ' ' + val('noriaSpecificObjectives'));
+    const linked = new Set(rank(usable.map(v => ({ name: v.name, type: v.type, levels: levels(v.name).length })), words).filter(v => isFinite(v.first)).map(v => v.name));
+    $('plPanel').innerHTML = `<label>Version</label><select id="plMode"><option value="court">Courte</option><option value="detail">Détaillée</option></select>
+      <label>Rédaction</label><select id="plAI"><option value="">Sans IA (gratuit)</option><option value="1">Avec IA (chimis)</option></select>
+      <label>Variable dépendante (à valider)</label><select id="plDv">${c.map(v => `<option value="${esc(v.name)}">${esc(v.name)} — ${esc(v.why)}</option>`).join('')}</select>
+      <p>Variables et grands titres (modifiables) :</p>${usable.map(v => `<div style="display:flex;gap:6px"><label style="flex:1"><input type="checkbox" class="plVar" value="${esc(v.name)}" style="width:auto"> ${esc(v.name)}</label><input class="plHead" value="${esc(head(v.name))}" style="flex:1"></div>`).join('')}
+      <button class="btn btn-secondary" id="plTitles">Proposer les titres avec l’IA (3 chimis)</button> <button class="btn btn-primary" id="plGo">Produire les résultats</button><p id="plMsg"></p><div id="plOut"></div>`;
+    const boxes = [...document.querySelectorAll('.plVar')];
+    const tick = () => { const all = $('plMode').value === 'detail' || !linked.size; boxes.forEach(i => { i.checked = all || linked.has(i.value) || socio.test(plain(i.value)); }); };
+    $('plMode').onchange = tick;
+    tick();
+    $('plTitles').onclick = async () => {
+      const names = boxes.filter(i => i.checked).map(i => i.value);
+      if (names.length < 2 || !confirm('Les titres par IA coûtent 3 chimis. Continuer ?')) return;
+      $('plTitles').disabled = true;
+      try {
+        const res = await fetch('/.netlify/functions/autoGroup', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await currentUser.getIdToken() }, body: JSON.stringify({ theme: val('noriaStudyTheme'), objectives: words, variables: names.map(n => ({ name: n, options: COLS.find(v => v.name === n).type === 'num' ? [] : levels(n) })) }) });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error);
+        const heads = [...document.querySelectorAll('.plHead')];
+        data.groups.forEach(g => g.ids.forEach(i => { heads[boxes.findIndex(b => b.value === names[i])].value = g.title; }));
+        $('plMsg').textContent = 'Titres proposés : vérifiez-les.';
+      } catch (e) { $('plMsg').textContent = e.message; }
+      $('plTitles').disabled = false;
+    };
+    $('plGo').onclick = async () => {
+      const mode = $('plMode').value, dv = $('plDv').value, useAI = !!$('plAI').value;
+      const factors = boxes.filter(i => i.checked && i.value !== dv).map(i => i.value);
+      const heads = [...document.querySelectorAll('.plHead')];
+      const titles = Object.fromEntries(boxes.map((i, k) => [i.value, heads[k].value.trim() || 'Variables étudiées']));
+      const left = COLS.map(v => v.name).filter(v => v !== dv && !factors.includes(v)).map(v => [v, usable.some(u => u.name === v) ? 'Non cochée' : 'Identifiant, texte libre ou plus de 8 modalités']);
+      $('plOut').innerHTML = `<button class="btn btn-secondary" id="plDl">Télécharger pour Word</button><div id="plDoc" style="overflow-x:auto">${document_(dv, factors, titles, mode === 'court', left)}</div>`;
+      const html = () => $('plDoc').innerHTML.replace(/ contenteditable="true"/g, '');
       $('plDl').onclick = () => {
         const imgs = [];
-        const body = html.replace(/data:image\/png;base64,([^"]+)/g, (_, d) => `file:///C:/fig${imgs.push(d)}.png`);
+        const body = html().replace(/data:image\/png;base64,([^"]+)/g, (_, d) => `file:///C:/fig${imgs.push(d)}.png`);
         const part = (type, loc, enc, data) => `--NORIA\r\nContent-Location: ${loc}\r\nContent-Type: ${type}\r\nContent-Transfer-Encoding: ${enc}\r\n\r\n${data}\r\n`;
         const mht = 'MIME-Version: 1.0\r\nContent-Type: multipart/related; boundary="NORIA"\r\n\r\n' +
           part('text/html; charset="utf-8"', 'file:///C:/doc.htm', '8bit', `<html><head><meta charset="utf-8"></head><body>${body.replace(/></g, '>\r\n<')}</body></html>`) +
@@ -204,6 +228,26 @@
         a.download = 'resultats.doc';
         a.click();
       };
+      if (!useAI) return;
+      const blocks = [...$('plDoc').querySelectorAll('.bl')];
+      const parts = Math.min(mode === 'detail' ? 6 : 5, blocks.length), rate = mode === 'detail' ? 2 : 1, size = Math.ceil(blocks.length / parts);
+      const calls = Math.ceil(blocks.length / size);
+      if (size > 12) { $('plMsg').textContent = 'Trop de tableaux pour l’IA : décochez des variables.'; return; }
+      if (!confirm(`La rédaction IA coûte ${calls * rate} chimis. Continuer ?`)) return;
+      $('plGo').disabled = true;
+      let done = 0;
+      try {
+        const token = await currentUser.getIdToken();
+        for (let k = 0; k < blocks.length; k += size) {
+          $('plMsg').textContent = `Rédaction de la partie ${k / size + 1} sur ${calls}…`;
+          const items = blocks.slice(k, k + size).map((el, i) => ({ id: k + i, text: el.querySelector('p').textContent + '\n' + [...el.querySelectorAll('tr')].map(r => [...r.cells].map(x => x.textContent).join(' | ')).join('\n') + '\n' + el.querySelector('.it').textContent }));
+          const res = await fetch('/.netlify/functions/writeResults', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify({ mode, theme: val('noriaStudyTheme'), items }) });
+          if (!res.ok) continue;
+          (await res.json()).items.forEach(x => { blocks[x.id].querySelector('.it').textContent += ' ' + x.text; done++; });
+        }
+      } catch (e) { console.warn(e); }
+      $('plMsg').textContent = `${done} texte(s) rédigé(s) par l’IA sur ${blocks.length}. Les autres gardent la phrase automatique. Relisez avant d’exporter.`;
+      $('plGo').disabled = false;
     };
   };
 })(typeof window !== 'undefined' ? window : {});
