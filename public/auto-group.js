@@ -67,7 +67,7 @@
     btn.disabled = true;
     $('agPanel').textContent = 'L’IA classe vos variables…';
     try {
-      const token = await currentUser.getIdToken();
+      const token = await window.auth.currentUser.getIdToken();
       const res = await fetch('/.netlify/functions/autoGroup', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },

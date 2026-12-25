@@ -95,6 +95,8 @@
     if (sel && confirm(`Variable dépendante proposée : ${best.name}\n(${best.why}).\nL’utiliser ?`)) { sel.value = best.name; sel.dispatchEvent(new Event('change')); }
   };
 
+  const signed = () => !!(window.auth && window.auth.currentUser);
+  const heading = el => { while (el && el.tagName !== 'H2') el = el.previousElementSibling; return el ? el.textContent : ''; };
   const table = (head, rows) => `<table border="1" cellpadding="4" style="border-collapse:collapse;width:100%"><tr>${head.map(h => `<th>${esc(h)}</th>`).join('')}</tr>${rows.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</table>`;
 
   function document_(dv, factors, titles, short, left) {
@@ -199,7 +201,7 @@
       if (names.length < 2 || !confirm('Les titres par IA coûtent 3 chimis. Continuer ?')) return;
       $('plTitles').disabled = true;
       try {
-        const res = await fetch('/.netlify/functions/autoGroup', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await currentUser.getIdToken() }, body: JSON.stringify({ theme: val('noriaStudyTheme'), objectives: words, variables: names.map(n => ({ name: n, options: COLS.find(v => v.name === n).type === 'num' ? [] : levels(n) })) }) });
+        const res = await fetch('/.netlify/functions/autoGroup', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await window.auth.currentUser.getIdToken() }, body: JSON.stringify({ theme: val('noriaStudyTheme'), objectives: words, variables: names.map(n => ({ name: n, options: COLS.find(v => v.name === n).type === 'num' ? [] : levels(n) })) }) });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error);
         const heads = [...document.querySelectorAll('.plHead')];
@@ -229,24 +231,25 @@
         a.click();
       };
       if (!useAI) return;
+      if (!signed()) { $('plMsg').textContent = 'Connectez-vous pour utiliser l’IA.'; return; }
       const blocks = [...$('plDoc').querySelectorAll('.bl')];
       const parts = Math.min(mode === 'detail' ? 6 : 5, blocks.length), rate = mode === 'detail' ? 2 : 1, size = Math.ceil(blocks.length / parts);
       const calls = Math.ceil(blocks.length / size);
       if (size > 12) { $('plMsg').textContent = 'Trop de tableaux pour l’IA : décochez des variables.'; return; }
       if (!confirm(`La rédaction IA coûte ${calls * rate} chimis. Continuer ?`)) return;
       $('plGo').disabled = true;
-      let done = 0;
+      let done = 0, error = '';
       try {
-        const token = await currentUser.getIdToken();
+        const token = await window.auth.currentUser.getIdToken();
         for (let k = 0; k < blocks.length; k += size) {
           $('plMsg').textContent = `Rédaction de la partie ${k / size + 1} sur ${calls}…`;
-          const items = blocks.slice(k, k + size).map((el, i) => ({ id: k + i, text: el.querySelector('p').textContent + '\n' + [...el.querySelectorAll('tr')].map(r => [...r.cells].map(x => x.textContent).join(' | ')).join('\n') + '\n' + el.querySelector('.it').textContent }));
+          const items = blocks.slice(k, k + size).map((el, i) => ({ id: k + i, text: 'Grand titre : ' + heading(el) + '\n' + el.querySelector('p').textContent + '\n' + [...el.querySelectorAll('tr')].map(r => [...r.cells].map(x => x.textContent).join(' | ')).join('\n') + '\n' + el.querySelector('.it').textContent }));
           const res = await fetch('/.netlify/functions/writeResults', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify({ mode, theme: val('noriaStudyTheme'), items }) });
-          if (!res.ok) continue;
+          if (!res.ok) { error = (await res.json().catch(() => ({}))).error || `Erreur serveur ${res.status}`; continue; }
           (await res.json()).items.forEach(x => { blocks[x.id].querySelector('.it').textContent += ' ' + x.text; done++; });
         }
-      } catch (e) { console.warn(e); }
-      $('plMsg').textContent = `${done} texte(s) rédigé(s) par l’IA sur ${blocks.length}. Les autres gardent la phrase automatique. Relisez avant d’exporter.`;
+      } catch (e) { error = e.message; }
+      $('plMsg').textContent = (error ? `Problème : ${error} ` : '') + `${done} texte(s) rédigé(s) par l’IA sur ${blocks.length}. Les autres gardent la phrase automatique. Relisez avant d’exporter.`;
       $('plGo').disabled = false;
     };
   };
