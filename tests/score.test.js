@@ -39,3 +39,12 @@ console.log('exclusions : OK');
   assert.strictEqual(bins(x).reduce((a, b) => a + b.n, 0), x.length);
   console.log('figures : OK');
 }
+
+// Réponses écrites de plusieurs façons
+{
+  const assert = require('assert');
+  const { variants } = require('../public/plan.js');
+  assert.deepStrictEqual(variants(['oui', 'Oui', 'OUI', 'Non', 'non']).map, { oui: 'Oui', Oui: 'Oui', OUI: 'Oui', Non: 'Non', non: 'Non' });
+  assert.strictEqual(variants(['Oui', 'Non', 'Oui']), null);
+  console.log('variantes : OK');
+}
