@@ -100,7 +100,8 @@
   const TD = 'border:1px solid #c7d2e5;padding:5px 8px;color:#111;';
   const table = (head, rows) => `<table style="border-collapse:collapse;width:100%"><tr>${head.map(h => `<th style="${TD}background:#1f4e79;color:#fff">${esc(h)}</th>`).join('')}</tr>${rows.map((r, i) => `<tr>${r.map((c, j) => `<td style="${TD}background:${i % 2 ? '#eef3fa' : '#fff'};text-align:${j ? 'center' : 'left'}">${esc(c)}</td>`).join('')}</tr>`).join('')}</table>`;
 
-  function document_(dv, factors, titles, level) {
+  function document_(dvs, factors, titles, level, goal, roster) {
+    roster = roster || [];
     const bts = level === 'bts', long = level === 'master' || level === 'doctorat';
     let n = 0, fig = 0, h2 = 0, h3 = 0, html = '';
     const num = name => COLS.find(c => c.name === name).type === 'num';
@@ -138,7 +139,7 @@
       add('Caractéristiques de la population', ['Variable', 'Modalité', 'Effectif', '%'], rows, `présente le profil des ${DATA.length} participants. ${msg.join(' ; ')}.`);
     };
     // Croisement d'un facteur avec la variable dépendante
-    const test = f => {
+    const test = (f, dv) => {
       const a = col(f), b = col(dv), pairs = a.map((v, i) => [v, b[i]]).filter(q => q[0] !== null && q[1] !== null);
       if (num(f) && num(dv)) {
         const xy = pairs.map(q => q.map(v => noriaParseNum(v))).filter(q => q.every(isFinite));
@@ -163,22 +164,44 @@
       return { f, p, weak, name, extra, head: [f, ...D.map(d => `${d} n (%)`)], rows: L.map((l, i) => { const s = t[i].reduce((u, v) => u + v, 0); return [l, ...t[i].map(k => `${k} (${fr(100 * k / s)})`)]; }) };
     };
     const verdict = r => r.weak ? 'comporte des effectifs trop faibles pour conclure.' : `${r.p < .05 ? 'montre une association statistiquement significative' : 'ne montre pas d’association significative'} (${r.name}, p ${r.p < .001 ? '' : '= '}${pv(r.p)}).`;
-    const soc = factors.filter(f => socio.test(plain(f))), others = factors.filter(f => !soc.includes(f));
+    const shown = goal === 'compare' ? [...new Set([...roster.filter(f => socio.test(plain(f))), ...factors])] : factors;
+    const soc = shown.filter(f => socio.test(plain(f))), others = shown.filter(f => !soc.includes(f));
     const heads = [...new Set(others.map(f => titles[f]))];
     html += `<h1>${esc(val('noriaStudyTheme') || 'Résultats de l’étude')}</h1>`;
     if (level === 'doctorat') { part('Analyse statistique'); html += '<p contenteditable="true">Les variables qualitatives sont décrites par leurs effectifs et pourcentages, les variables quantitatives par la moyenne et l’écart-type. Les associations sont étudiées par le Khi-deux ou le test exact de Fisher, les tests de Mann-Whitney ou de Kruskal-Wallis et la corrélation de Spearman. Le seuil de signification est de 5 %.</p>'; }
     if (soc.length) { part('Caractéristiques de la population'); profile(soc); }
     if (heads.length) { part('Résultats descriptifs'); heads.forEach(h => { const l = others.filter(f => titles[f] === h); if (bts) { sub(h); l.forEach(v => { const k = h3; describe(v); h3 = k; html = html.replace(`<h3>${h2}.${k + 1}. ${esc(v)}</h3>`, ''); }); } else l.forEach(describe); }); }
-    part(`Variable dépendante : ${dv}`);
-    const f = freq(dv);
-    if (num(dv)) { const q = stats(dv); add(`Description de ${dv}`, ['Effectif', 'Moyenne ± écart-type'], [[q.n, `${fr(q.m)} ± ${fr(q.sd)}`]], `indique une moyenne de ${fr(q.m)} ± ${fr(q.sd)}.`); }
-    else figure(`Répartition selon ${dv}`, f.rows, `montre ${main(f.rows)}.`);
-    const res = factors.map(test).filter(Boolean);
-    if (!res.length) return html;
+    if (dvs.length) {
+      part(goal === 'describe' ? 'Variables étudiées' : 'Résultats principaux');
+      dvs.forEach(describe);
+    }
+    if (goal === 'describe' || !factors.length) return html;
+    if (goal === 'compare') {
+      const g = factors[0], G = levels(g), res = [];
+      part(`Comparaison selon ${g}`);
+      const rows = [];
+      dvs.forEach(dv => {
+        const r = test(g, dv);
+        if (!r) return;
+        const p = r.weak ? 'Effectifs faibles' : pv(r.p);
+        res.push({ dv, r });
+        const v = col(dv), x = col(g);
+        if (num(dv)) {
+          rows.push([`${dv} : médiane`, ...G.map(l => { const a = v.filter((y, i) => x[i] === l && y !== null).map(y => noriaParseNum(y)).filter(isFinite).sort((m, n) => m - n); if (!a.length) return '-'; const q = k => { const h = (a.length - 1) * k, i = Math.floor(h); return a[i] + (h - i) * ((a[i + 1] ?? a[i]) - a[i]); }; return `${fr(q(.5), 2)} [${fr(q(.25), 2)} - ${fr(q(.75), 2)}]`; }), p]);
+        } else levels(dv).forEach((m, k) => rows.push([`${dv} : ${m}`, ...G.map(l => { const t = v.filter((y, i) => x[i] === l && y !== null), c = t.filter(y => y === m).length; return t.length ? `${c} (${fr(100 * c / t.length)} %)` : '-'; }), k ? '' : p]));
+      });
+      const sig = res.filter(o => !o.r.weak && o.r.p < .05).map(o => o.dv);
+      if (rows.length) add(`Comparaison selon ${g}`, ['Paramètre', ...G, 'p'], rows, `compare les résultats selon ${g}. ${sig.length ? `Une différence statistiquement significative est observée pour : ${sig.join(', ')}.` : 'Aucune différence significative n’est observée.'}`);
+      return html;
+    }
     part('Facteurs associés');
-    const recap = () => add(`Synthèse des associations avec ${dv}`, ['Facteur', 'Test', 'p', 'Conclusion'], res.map(r => [r.f, r.name, r.weak ? '-' : pv(r.p), r.weak ? 'Effectifs insuffisants' : r.p < .05 ? 'Significatif' : 'Non significatif']), `résume les croisements : ${res.filter(r => !r.weak && r.p < .05).map(r => r.f).join(', ') || 'aucun facteur'} ${res.filter(r => !r.weak && r.p < .05).length > 1 ? 'sont associés' : 'est associé'} à ${dv}.`);
-    if (bts) recap();
-    else { res.forEach(r => { sub(`${r.f} et ${dv}`); add(`${dv} selon ${r.f}`, r.head, r.rows, verdict(r) + (r.extra || '')); }); if (long) { sub('Synthèse'); recap(); } }
+    dvs.forEach(dv => {
+      const res = factors.map(f => test(f, dv)).filter(Boolean);
+      if (!res.length) return;
+      const sig = res.filter(r => !r.weak && r.p < .05).map(r => r.f);
+      if (bts) add(`Facteurs associés à ${dv}`, ['Facteur', 'Test', 'p', 'Conclusion'], res.map(r => [r.f, r.name, r.weak ? '-' : pv(r.p), r.weak ? 'Effectifs insuffisants' : r.p < .05 ? 'Significatif' : 'Non significatif']), `montre les associations avec ${dv} : ${sig.join(', ') || 'aucune association significative'}.`);
+      else res.forEach(r => { sub(`${r.f} et ${dv}`); add(`${dv} selon ${r.f}`, r.head, r.rows, verdict(r) + (r.extra || '')); });
+    });
     return html;
   }
 
@@ -215,43 +238,49 @@
   anchor.parentElement.insertBefore(box, anchor);
   $('plOpen').onclick = () => {
     if (!DATA.length) return alert('Chargez d’abord vos données.');
-    const c = candidates();
-    if (!c.length) return alert('Aucune variable exploitable comme variable dépendante.');
     const usable = COLS.filter(v => !skip.test(plain(v.name)) && (v.type === 'num' || levels(v.name).length <= 8));
-    const auto = (root.__statGroups || []).filter(g => g.containerId === 'descContainer');
-    const head = v => (auto.find(g => g.keys.includes(v)) || {}).title || (root.noriaSectionOf && noriaSectionOf(v)) || (socio.test(plain(v)) ? 'Caractéristiques de la population' : 'Variables étudiées');
-    const words = (val('noriaStudyTheme') + ' ' + val('noriaGeneralObjective') + ' ' + val('noriaSpecificObjectives'));
-    const linked = new Set(rank(usable.map(v => ({ name: v.name, type: v.type, levels: levels(v.name).length })), words).filter(v => isFinite(v.first)).map(v => v.name));
-    $('plPanel').innerHTML = `<label>Niveau</label><select id="plMode"><option value="bts">BTS — très court</option><option value="licence">Licence — court</option><option value="master">Master — détaillé</option><option value="doctorat">Doctorat — complet</option></select>
+    const text = plain(val('noriaStudyTheme') + ' ' + val('noriaGeneralObjective') + ' ' + val('noriaSpecificObjectives'));
+    const key = n => plain(n).replace(/[^a-z]/g, '').replace(/s$/, '');
+    const twins = usable.map(v => [v.name, usable.find(o => o.name !== v.name && usable.indexOf(o) > usable.indexOf(v) && key(o.name) === key(v.name))]).filter(t => t[1]).map(t => [t[0], t[1].name]);
+    const said = n => { const k = key(n); return (k.length > 2 && text.includes(k)) || (k === 'imc' && text.includes('masse corporelle')) || plain(n).split(/[^a-z]+/).some(w => w.length > 4 && !/valeur|total/.test(w) && text.includes(w.slice(0, 6))); };
+    const after = text.split(/relation avec|selon|en fonction de/).slice(1).join(' ');
+    const guess = usable.find(v => v.type === 'cat' && levels(v.name).length <= 8 && (after.includes(key(v.name)) || (key(v.name) === 'imc' && after.includes('masse corporelle'))));
+    const opts = list => list.map(v => `<option value="${esc(v.name)}"${guess && v.name === guess.name ? ' selected' : ''}>${esc(v.name)}</option>`).join('');
+    $('plPanel').innerHTML = `<p><b>1. Variables qui se ressemblent</b></p>${twins.map((t, i) => `<div>${esc(t[0])} / ${esc(t[1])} <button class="btn btn-secondary plMerge" data-i="${i}">Fusionner</button></div>`).join('') || '<p>Aucune détectée par le nom.</p>'}
+      <p><b>2. Que voulez-vous faire ?</b></p><select id="plGoal"><option value="">Je ne sais pas</option><option value="describe">Décrire une situation</option><option value="compare">Comparer des groupes (ex. : selon l’IMC)</option><option value="factors">Chercher ce qui est lié à un résultat</option></select><p id="plHelp">Exemples : « Que savent les élèves ? » = décrire. « La glycémie change-t-elle selon l’IMC ? » = comparer. « Qu’est-ce qui influence l’observance ? » = chercher les liens.</p>
+      <div id="plByBox"><p><b>Selon quelle variable comparer ?</b></p><select id="plBy"><option value="">— Choisir —</option>${opts(usable.filter(v => v.type === 'cat'))}</select><p>Si votre variable est un nombre, créez d’abord des classes.</p></div>
+      <p><b>3. Vos variables</b> (★ = citée dans le thème ou les objectifs)</p>${usable.map(v => `<div style="display:flex;gap:6px;flex-wrap:wrap;margin:3px 0"><span style="flex:1">${said(v.name) ? '★ ' : ''}${esc(v.name)}</span><select class="plRole" data-v="${esc(v.name)}" style="width:auto"><option value="keep">Garder</option><option value="dv">Résultat étudié</option><option value="hide">Masquer</option></select><input class="plHead" value="${esc((root.noriaSectionOf && noriaSectionOf(v.name)) || 'Autres variables')}" style="flex:1"></div>`).join('')}
+      <label>Niveau</label><select id="plMode"><option value="bts">BTS — très court</option><option value="licence">Licence — court</option><option value="master">Master — détaillé</option><option value="doctorat">Doctorat — complet</option></select>
       <label>Rédaction</label><select id="plAI"><option value="">Sans IA (gratuit)</option><option value="1">Avec IA (chimis)</option></select>
-      <label>Variable dépendante (à valider)</label><select id="plDv">${c.map(v => `<option value="${esc(v.name)}">${esc(v.name)} — ${esc(v.why)}</option>`).join('')}</select>
-      <p>Variables et grands titres (modifiables) :</p>${usable.map(v => `<div style="display:flex;gap:6px"><label style="flex:1"><input type="checkbox" class="plVar" value="${esc(v.name)}" style="width:auto"> ${esc(v.name)}</label><input class="plHead" value="${esc(head(v.name))}" style="flex:1"></div>`).join('')}
-      <button class="btn btn-secondary" id="plTitles">Proposer les titres avec l’IA (3 chimis)</button> <button class="btn btn-primary" id="plGo">Produire les résultats</button><p id="plMsg"></p><div id="plOut"></div>`;
-    const boxes = [...document.querySelectorAll('.plVar')];
-    const tick = () => { const all = ['master', 'doctorat'].includes($('plMode').value) || !linked.size; let k = 0; const max = $('plMode').value === 'bts' ? 5 : 12; boxes.forEach(i => { i.checked = socio.test(plain(i.value)) || (all ? true : linked.has(i.value) && k++ < max); }); };
-    $('plMode').onchange = tick;
-    tick();
-    $('plTitles').onclick = async () => {
-      const names = boxes.filter(i => i.checked).map(i => i.value);
-      if (names.length < 2 || !confirm('Les titres par IA coûtent 3 chimis. Continuer ?')) return;
-      $('plTitles').disabled = true;
-      try {
-        const res = await fetch('/.netlify/functions/autoGroup', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await window.auth.currentUser.getIdToken() }, body: JSON.stringify({ theme: val('noriaStudyTheme'), objectives: words, variables: names.map(n => ({ name: n, options: COLS.find(v => v.name === n).type === 'num' ? [] : levels(n) })) }) });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error);
-        const heads = [...document.querySelectorAll('.plHead')];
-        data.groups.forEach(g => g.ids.forEach(i => { heads[boxes.findIndex(b => b.value === names[i])].value = g.title; }));
-        $('plMsg').textContent = 'Titres proposés : vérifiez-les.';
-      } catch (e) { $('plMsg').textContent = e.message; }
-      $('plTitles').disabled = false;
-    };
+      <button class="btn btn-primary" id="plGo">Produire les résultats</button><p id="plMsg"></p><div id="plOut"></div>`;
+    const roles = [...document.querySelectorAll('.plRole')], heads = [...document.querySelectorAll('.plHead')];
+    $('plGoal').onchange = () => { $('plByBox').style.display = $('plGoal').value === 'compare' ? '' : 'none'; };
+    $('plGoal').onchange();
+    document.querySelectorAll('.plMerge').forEach(btn => { btn.onclick = () => {
+      const [a, b] = twins[Number(btn.getAttribute('data-i'))], x = col(a), y = col(b);
+      const same = (u, v) => u === v || noriaParseNum(u) === noriaParseNum(v);
+      const bad = x.filter((u, i) => u !== null && y[i] !== null && !same(u, y[i])).length;
+      if (bad) return alert(`Fusion impossible : ${bad} valeurs se contredisent. Gardez une colonne et masquez l’autre.`);
+      const name = `${a}_fusion`;
+      if (COLS.some(c => c.name === name)) return;
+      DATA.forEach((r, i) => { r[name] = x[i] ?? y[i] ?? ''; });
+      COLS.push({ name, type: COLS.find(c => c.name === a).type });
+      initDataUI();
+      $('plOpen').onclick();
+    }; });
     $('plGo').onclick = async () => {
-      const level = $('plMode').value, mode = level === 'master' || level === 'doctorat' ? 'detail' : 'court', dv = $('plDv').value, useAI = !!$('plAI').value;
-      const factors = boxes.filter(i => i.checked && i.value !== dv).map(i => i.value);
-      const heads = [...document.querySelectorAll('.plHead')];
-      const titles = Object.fromEntries(boxes.map((i, k) => [i.value, heads[k].value.trim() || 'Variables étudiées']));
-      const left = COLS.map(v => v.name).filter(v => v !== dv && !factors.includes(v)).map(v => [v, usable.some(u => u.name === v) ? 'Non cochée' : 'Identifiant, texte libre ou plus de 8 modalités']);
-      $('plOut').innerHTML = `<button class="btn btn-secondary" id="plDl">Télécharger pour Word</button><div id="plDoc" style="overflow-x:auto">${document_(dv, factors, titles, level)}</div>`;
+      const level = $('plMode').value, goal = $('plGoal').value, by = $('plBy').value, mode = level === 'master' || level === 'doctorat' ? 'detail' : 'court', useAI = !!$('plAI').value;
+      if (!goal) return alert('Choisissez ce que vous voulez faire (question 2).');
+      const dvs = roles.filter(r => r.value === 'dv').map(r => r.getAttribute('data-v')).filter(n => goal !== 'compare' || n !== by);
+      if (goal !== 'describe' && !dvs.length) return alert('Marquez au moins une variable « Résultat étudié ».');
+      if (goal === 'compare' && !by) return alert('Choisissez la variable de comparaison.');
+      if (!confirm(goal === 'describe' ? 'Vous voulez décrire vos variables. Est-ce exact ?' : goal === 'compare' ? `Vous comparez ${dvs.join(', ')} selon ${by}. Est-ce exact ?` : `Vous cherchez ce qui est lié à ${dvs.join(', ')}. Est-ce exact ?`)) return;
+      const keep = roles.filter(r => r.value === 'keep').map(r => r.getAttribute('data-v'));
+      const rest = keep.filter(n => !(goal === 'compare' && n === by));
+      const factors = goal === 'compare' ? [by] : rest;
+      const titles = Object.fromEntries(roles.map((r, k) => [r.getAttribute('data-v'), heads[k].value.trim() || 'Autres variables']));
+      const left = roles.filter(r => r.value === 'hide').map(r => [r.getAttribute('data-v')]);
+      $('plOut').innerHTML = `<button class="btn btn-secondary" id="plDl">Télécharger pour Word</button><div id="plDoc" style="overflow-x:auto">${goal === 'compare' ? document_(dvs, factors, titles, level, goal, rest) : document_(dvs, rest, titles, level, goal)}</div>`;
       const html = () => $('plDoc').innerHTML.replace(/ contenteditable="true"/g, '');
       $('plDl').onclick = async () => {
         $('plDl').disabled = true;
