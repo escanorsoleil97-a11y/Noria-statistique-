@@ -97,110 +97,115 @@
 
   const signed = () => !!(window.auth && window.auth.currentUser);
   const heading = el => { while (el && el.tagName !== 'H2') el = el.previousElementSibling; return el ? el.textContent : ''; };
+  const TD = 'border:1px solid #c7d2e5;padding:5px 8px;color:#111;';
+  const table = (head, rows) => `<table style="border-collapse:collapse;width:100%"><tr>${head.map(h => `<th style="${TD}background:#1f4e79;color:#fff">${esc(h)}</th>`).join('')}</tr>${rows.map((r, i) => `<tr>${r.map((c, j) => `<td style="${TD}background:${i % 2 ? '#eef3fa' : '#fff'};text-align:${j ? 'center' : 'left'}">${esc(c)}</td>`).join('')}</tr>`).join('')}</table>`;
+
+  function document_(dv, factors, titles, level) {
+    const bts = level === 'bts', long = level === 'master' || level === 'doctorat';
+    let n = 0, fig = 0, h2 = 0, h3 = 0, html = '';
+    const num = name => COLS.find(c => c.name === name).type === 'num';
+    const part = t => { h3 = 0; html += `<h2>${++h2}. ${esc(t)}</h2>`; };
+    const sub = t => { html += `<h3>${h2}.${++h3}. ${esc(t)}</h3>`; };
+    const sentence = (kind, k, text) => `<p><span class="it" contenteditable="true">${kind} ${k} ${esc(text)}</span></p>`;
+    const add = (title, head, rows, text) => { n++; html += `<div class="bl">${sentence('Le tableau', n, text)}<p class="cap"><b>Tableau ${n} : ${esc(title)}</b></p>${table(head, rows)}</div>`; };
+    const figure = (title, rows, text) => {
+      const c = document.createElement('canvas');
+      c.width = 600; c.height = 44 * rows.length + 12;
+      const g = c.getContext('2d'), max = Math.max(...rows.map(r => r[1]));
+      g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.font = '15px Arial';
+      rows.forEach((r, i) => { const w = 270 * r[1] / max, y = 10 + 44 * i; g.fillStyle = i % 2 ? '#5b9bd5' : '#1f4e79'; g.fillRect(200, y, w, 28); g.fillStyle = '#111'; g.fillText(String(r[0]).slice(0, 24), 8, y + 19); g.fillText(`${r[1]} (${r[2]} %)`, 206 + w, y + 19); });
+      html += `<div class="bl" data-d="${esc(rows.map(r => r.join(' | ')).join(' ; '))}"><p><img width="600" height="${c.height}" src="${c.toDataURL('image/png')}" alt=""></p><p class="cap"><b>Figure ${++fig} : ${esc(title)}</b></p>${sentence('La figure', fig, text)}</div>`;
+    };
+    const freq = name => { const x = col(name).filter(v => v !== null); return { total: x.length, rows: levels(name).map(l => { const k = x.filter(v => v === l).length; return [l, k, fr(100 * k / x.length)]; }) }; };
+    const stats = name => { const x = col(name).map(v => noriaParseNum(v)).filter(isFinite), m = x.reduce((a, b) => a + b, 0) / x.length; return { n: x.length, m, sd: Math.sqrt(x.reduce((a, b) => a + (b - m) ** 2, 0) / Math.max(1, x.length - 1)), min: Math.min(...x), max: Math.max(...x) }; };
+    const main = rows => { const k = Math.max(...rows.map(r => r[1])), t = rows.filter(r => r[1] === k); return t.length > 1 ? `des effectifs égaux pour ${t.map(r => `« ${r[0]} »`).join(' et ')} (${t[0][2]} % chacun)` : `une prédominance de « ${t[0][0]} » (${t[0][2]} %)`; };
+    // Une variable = un tableau OU une figure, jamais les deux.
+    const describe = name => {
+      sub(name);
+      if (num(name)) { const q = stats(name); add(`Description de ${name}`, ['Effectif', 'Moyenne ± écart-type', 'Minimum', 'Maximum'], [[q.n, `${fr(q.m)} ± ${fr(q.sd)}`, fr(q.min), fr(q.max)]], `indique une moyenne de ${fr(q.m)} ± ${fr(q.sd)}.`); return; }
+      const f = freq(name);
+      if (f.rows.length >= 2 && f.rows.length <= 4) figure(`Répartition selon ${name}`, f.rows, `montre ${main(f.rows)}.`);
+      else add(`Répartition selon ${name}`, ['Modalité', 'Effectif', 'Pourcentage'], f.rows.concat([['Total', f.total, '100,0']]), `montre ${main(f.rows)}.`);
+    };
+    // Un seul tableau récapitulatif pour les caractéristiques de la population.
+    const profile = names => {
+      const rows = [], msg = [];
+      names.forEach(v => {
+        if (num(v)) { const q = stats(v); rows.push([v, 'Moyenne ± écart-type', `${fr(q.m)} ± ${fr(q.sd)}`, '-']); msg.push(`${v} : moyenne ${fr(q.m)}`); return; }
+        const f = freq(v); f.rows.forEach((r, i) => rows.push([i ? '' : v, r[0], r[1], r[2]]));
+        const top = f.rows.slice().sort((a, b) => b[1] - a[1])[0]; msg.push(`${v} : « ${top[0]} » (${top[2]} %)`);
+      });
+      add('Caractéristiques de la population', ['Variable', 'Modalité', 'Effectif', '%'], rows, `présente le profil des ${DATA.length} participants. ${msg.join(' ; ')}.`);
+    };
+    // Croisement d'un facteur avec la variable dépendante
+    const test = f => {
+      const a = col(f), b = col(dv), pairs = a.map((v, i) => [v, b[i]]).filter(q => q[0] !== null && q[1] !== null);
+      if (num(f) && num(dv)) {
+        const xy = pairs.map(q => q.map(v => noriaParseNum(v))).filter(q => q.every(isFinite));
+        if (xy.length < 4) return null;
+        const c = spearman(xy.map(q => q[0]), xy.map(q => q[1]));
+        return isFinite(c.rho) ? { f, p: c.p, name: 'Spearman', head: ['Effectif', 'rho', 'p'], rows: [[c.n, fr(c.rho, 2), pv(c.p)]] } : null;
+      }
+      if (num(f) || num(dv)) {
+        const gi = num(dv) ? 0 : 1, g = gi ? dv : f;
+        const groups = levels(g).map(l => ({ l, x: pairs.filter(q => q[gi] === l).map(q => noriaParseNum(q[1 - gi])).filter(isFinite).sort((u, v) => u - v) })).filter(o => o.x.length);
+        if (groups.length < 2 || groups.length > 8) return null;
+        const q = (x, k) => { const h = (x.length - 1) * k, i = Math.floor(h); return x[i] + (h - i) * ((x[i + 1] ?? x[i]) - x[i]); };
+        const p = kruskal(groups.map(o => o.x));
+        return isFinite(p) ? { f, p, name: groups.length === 2 ? 'Mann-Whitney' : 'Kruskal-Wallis', head: ['Groupe', 'Effectif', 'Médiane [Q1 - Q3]'], rows: groups.map(o => [o.l, o.x.length, `${fr(q(o.x, .5))} [${fr(q(o.x, .25))} - ${fr(q(o.x, .75))}]`]) } : null;
+      }
+      const L = levels(f).filter(l => pairs.some(q => q[0] === l)), D = levels(dv).filter(l => pairs.some(q => q[1] === l));
+      if (L.length < 2 || D.length < 2 || L.length > 8 || D.length > 8) return null;
+      const t = L.map(l => D.map(d => pairs.filter(q => q[0] === l && q[1] === d).length));
+      let { p, weak } = chi2(t), name = 'Khi-deux', extra = '';
+      if (weak && L.length === 2 && D.length === 2) { p = fisher(t); weak = false; name = 'Fisher'; }
+      if (L.length === 2 && D.length === 2) { const o = oddsRatio(t); extra = ` OR brut de « ${D[0]} » pour « ${L[0]} » contre « ${L[1]} » : ${fr(o.or, 2)} [${fr(o.lo, 2)} - ${fr(o.hi, 2)}]${o.fix ? ' (case nulle corrigée)' : ''}.`; }
+      return { f, p, weak, name, extra, head: [f, ...D.map(d => `${d} n (%)`)], rows: L.map((l, i) => { const s = t[i].reduce((u, v) => u + v, 0); return [l, ...t[i].map(k => `${k} (${fr(100 * k / s)})`)]; }) };
+    };
+    const verdict = r => r.weak ? 'comporte des effectifs trop faibles pour conclure.' : `${r.p < .05 ? 'montre une association statistiquement significative' : 'ne montre pas d’association significative'} (${r.name}, p ${r.p < .001 ? '' : '= '}${pv(r.p)}).`;
+    const soc = factors.filter(f => socio.test(plain(f))), others = factors.filter(f => !soc.includes(f));
+    const heads = [...new Set(others.map(f => titles[f]))];
+    html += `<h1>${esc(val('noriaStudyTheme') || 'Résultats de l’étude')}</h1>`;
+    if (level === 'doctorat') { part('Analyse statistique'); html += '<p contenteditable="true">Les variables qualitatives sont décrites par leurs effectifs et pourcentages, les variables quantitatives par la moyenne et l’écart-type. Les associations sont étudiées par le Khi-deux ou le test exact de Fisher, les tests de Mann-Whitney ou de Kruskal-Wallis et la corrélation de Spearman. Le seuil de signification est de 5 %.</p>'; }
+    if (soc.length) { part('Caractéristiques de la population'); profile(soc); }
+    if (heads.length) { part('Résultats descriptifs'); heads.forEach(h => { const l = others.filter(f => titles[f] === h); if (bts) { sub(h); l.forEach(v => { const k = h3; describe(v); h3 = k; html = html.replace(`<h3>${h2}.${k + 1}. ${esc(v)}</h3>`, ''); }); } else l.forEach(describe); }); }
+    part(`Variable dépendante : ${dv}`);
+    const f = freq(dv);
+    if (num(dv)) { const q = stats(dv); add(`Description de ${dv}`, ['Effectif', 'Moyenne ± écart-type'], [[q.n, `${fr(q.m)} ± ${fr(q.sd)}`]], `indique une moyenne de ${fr(q.m)} ± ${fr(q.sd)}.`); }
+    else figure(`Répartition selon ${dv}`, f.rows, `montre ${main(f.rows)}.`);
+    const res = factors.map(test).filter(Boolean);
+    if (!res.length) return html;
+    part('Facteurs associés');
+    const recap = () => add(`Synthèse des associations avec ${dv}`, ['Facteur', 'Test', 'p', 'Conclusion'], res.map(r => [r.f, r.name, r.weak ? '-' : pv(r.p), r.weak ? 'Effectifs insuffisants' : r.p < .05 ? 'Significatif' : 'Non significatif']), `résume les croisements : ${res.filter(r => !r.weak && r.p < .05).map(r => r.f).join(', ') || 'aucun facteur'} ${res.filter(r => !r.weak && r.p < .05).length > 1 ? 'sont associés' : 'est associé'} à ${dv}.`);
+    if (bts) recap();
+    else { res.forEach(r => { sub(`${r.f} et ${dv}`); add(`${dv} selon ${r.f}`, r.head, r.rows, verdict(r) + (r.extra || '')); }); if (long) { sub('Synthèse'); recap(); } }
+    return html;
+  }
+
   // Convertit l'aperçu en vrai fichier .docx
   function toDocx(d, rootEl) {
-    const out = [];
+    const out = [], line = { style: 'single', size: 4, color: 'C7D2E5' };
     const walk = el => {
       const tag = el.tagName;
       if (tag === 'DIV') return [...el.children].forEach(walk);
       if (tag === 'TABLE') {
-        out.push(new d.Table({ width: { size: 100, type: d.WidthType.PERCENTAGE }, rows: [...el.querySelectorAll('tr')].map((r, i) => new d.TableRow({ tableHeader: i === 0, children: [...r.children].map(c => new d.TableCell({ children: [new d.Paragraph({ children: [new d.TextRun({ text: c.textContent, bold: i === 0 })] })] })) })) }), new d.Paragraph(''));
+        out.push(new d.Table({ width: { size: 100, type: d.WidthType.PERCENTAGE }, rows: [...el.querySelectorAll('tr')].map((r, i) => new d.TableRow({ tableHeader: i === 0, cantSplit: true, children: [...r.children].map((c, j) => new d.TableCell({ shading: { fill: i === 0 ? '1F4E79' : i % 2 ? 'FFFFFF' : 'EEF3FA', type: 'clear', color: 'auto' }, borders: { top: line, bottom: line, left: line, right: line }, margins: { top: 60, bottom: 60, left: 100, right: 100 }, children: [new d.Paragraph({ alignment: j ? 'center' : 'left', children: [new d.TextRun({ text: c.textContent, bold: i === 0, color: i === 0 ? 'FFFFFF' : '111111', size: 20 })] })] })) })) }), new d.Paragraph(''));
         return;
       }
       const img = el.querySelector('img');
       if (img) {
         const data = Uint8Array.from(atob(img.getAttribute('src').split(',')[1]), c => c.charCodeAt(0));
-        const h = Number(img.getAttribute('height')) || 300;
-        out.push(new d.Paragraph({ children: [new d.ImageRun({ type: 'png', data, transformation: { width: 500, height: Math.round(h * 500 / 600) } })] }));
+        out.push(new d.Paragraph({ alignment: 'center', keepNext: true, children: [new d.ImageRun({ type: 'png', data, transformation: { width: 480, height: Math.round(Number(img.getAttribute('height') || 300) * 0.8) } })] }));
         return;
       }
-      const heading = tag === 'H1' ? d.HeadingLevel.HEADING_1 : tag === 'H2' ? d.HeadingLevel.HEADING_2 : undefined;
-      out.push(new d.Paragraph({ heading, children: [new d.TextRun({ text: el.textContent, bold: !!el.querySelector('b') })] }));
+      const cap = el.getAttribute('class') === 'cap';
+      const heading = { H1: d.HeadingLevel.TITLE, H2: d.HeadingLevel.HEADING_1, H3: d.HeadingLevel.HEADING_2 }[tag];
+      out.push(new d.Paragraph({ heading, alignment: cap || tag === 'H1' ? 'center' : tag === 'P' ? 'both' : 'left', keepNext: cap, spacing: { before: 120, after: 120 }, children: [new d.TextRun({ text: el.textContent, bold: cap })] }));
     };
     [...rootEl.children].forEach(walk);
     return new d.Document({ sections: [{ children: out }] });
   }
   if (typeof module !== 'undefined') module.exports.toDocx = toDocx;
-
-  const table = (head, rows) => `<table border="1" cellpadding="4" style="border-collapse:collapse;width:100%"><tr>${head.map(h => `<th>${esc(h)}</th>`).join('')}</tr>${rows.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</table>`;
-
-  function document_(dv, factors, titles, level, left) {
-    const short = level === 'bts' || level === 'licence';
-    let n = 0, fig = 0, html = '';
-    const found = [], note = (f, test, p) => found.push([f, test, pv(p), p < .05 ? 'Association significative' : 'Non significative']);
-    const figure = (name, rows) => {
-      const c = document.createElement('canvas');
-      c.width = 600; c.height = 40 * rows.length + 10;
-      const g = c.getContext('2d');
-      g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.font = '14px Arial';
-      rows.forEach((r, i) => { const w = 300 * r[1] / Math.max(...rows.map(o => o[1])), y = 10 + 40 * i; g.fillStyle = '#2563eb'; g.fillRect(200, y, w, 26); g.fillStyle = '#000'; g.fillText(String(r[0]).slice(0, 25), 5, y + 18); g.fillText(`${r[2]} %`, 206 + w, y + 18); });
-      html += `<p><img width="600" height="${c.height}" src="${c.toDataURL('image/png')}" alt="Figure ${++fig}"></p><p><b>Figure ${fig} : Répartition selon ${esc(name)}</b></p><p contenteditable="true">La figure ${fig} illustre la répartition présentée dans le tableau ${n} : la catégorie la plus représentée est « ${esc(rows.slice().sort((a, b) => b[1] - a[1])[0][0])} ».</p>`;
-    };
-    const num = name => COLS.find(c => c.name === name).type === 'num';
-    const add = (title, head, rows, text, more) => {
-      if (more && !short) text += ' ' + more; n++; html += `<div class="bl"><p><i>Interprétation :</i> <span class="it" contenteditable="true">Le tableau ${n} ${esc(text)}</span></p><p><b>Tableau ${n} : ${esc(title)}</b></p>${table(head, rows)}</div>`; };
-    const describe = name => {
-      if (num(name)) {
-        const x = col(name).map(v => noriaParseNum(v)).filter(isFinite), m = x.reduce((a, b) => a + b, 0) / x.length;
-        const sd = Math.sqrt(x.reduce((a, b) => a + (b - m) ** 2, 0) / Math.max(1, x.length - 1));
-        add(`Description de ${name}`, ['n', 'Moyenne', 'Écart-type', 'Min', 'Max'], [[x.length, fr(m), fr(sd), fr(Math.min(...x)), fr(Math.max(...x))]], `montre une moyenne de ${fr(m)} ± ${fr(sd)} (n = ${x.length}).`);
-        const lo = Math.min(...x), w = (Math.max(...x) - lo) / 5;
-        if (w > 0 && (level !== 'bts' || fig < 3)) figure(name, [0, 1, 2, 3, 4].map(i => { const k = x.filter(v => Math.min(4, Math.floor((v - lo) / w)) === i).length; return [`${fr(lo + i * w)} à ${i < 4 ? '< ' : ''}${fr(lo + (i + 1) * w)}`, k, fr(100 * k / x.length)]; }));
-      } else {
-        const x = col(name).filter(v => v !== null), rows = levels(name).map(l => { const k = x.filter(v => v === l).length; return [l, k, fr(100 * k / x.length)]; });
-        const total = [['Total', x.length, '100,0']];
-        const top = rows.slice().sort((a, b) => b[1] - a[1])[0];
-        add(`Répartition selon ${name}`, ['Modalité', 'n', '%'], rows.concat(total), `montre que « ${top[0]} » est la modalité la plus fréquente (${top[2]} %, n = ${x.length}).`, `La répartition détaillée est la suivante : ${rows.map(r => `${r[0]} : ${r[1]} (${r[2]} %)`).join(' ; ')}.`);
-        if (rows.length >= 2 && rows.length <= 8 && (level !== 'bts' || fig < 3)) figure(name, rows);
-      }
-    };
-    const cross = f => {
-      const a = col(f), b = col(dv), pairs = a.map((v, i) => [v, b[i]]).filter(p => p[0] !== null && p[1] !== null);
-      if (num(f) && num(dv)) {
-        const xy = pairs.map(q => q.map(v => noriaParseNum(v))).filter(q => q.every(isFinite));
-        if (xy.length < 4) return '';
-        const c = spearman(xy.map(q => q[0]), xy.map(q => q[1]));
-        if (!isFinite(c.rho)) return '';
-        note(f, 'Spearman', c.p);
-        add(`Corrélation entre ${f} et ${dv}`, ['n', 'rho', 'p'], [[c.n, fr(c.rho, 2), pv(c.p)]], `${c.p < .05 ? 'montre une corrélation statistiquement significative' : 'ne montre pas de corrélation significative'}.`);
-        return;
-      }
-      if (num(f) || num(dv)) {
-        const [g, y, gi, yi] = num(dv) ? [f, dv, 0, 1] : [dv, f, 1, 0];
-        const groups = levels(g).map(l => ({ l, x: pairs.filter(p => p[gi] === l).map(p => noriaParseNum(p[yi])).filter(isFinite).sort((u, v) => u - v) })).filter(o => o.x.length);
-        if (groups.length < 2 || groups.length > 8) return '';
-        const q = (x, k) => { const h = (x.length - 1) * k, i = Math.floor(h); return x[i] + (h - i) * ((x[i + 1] ?? x[i]) - x[i]); };
-        const p = kruskal(groups.map(o => o.x));
-        note(f, groups.length === 2 ? 'Mann-Whitney' : 'Kruskal-Wallis', p);
-        add(`${y} selon ${g}`, ['Groupe', 'n', 'Médiane', 'Q1 - Q3'], groups.map(o => [o.l, o.x.length, fr(q(o.x, .5)), `${fr(q(o.x, .25))} - ${fr(q(o.x, .75))}`]), `${p < .05 ? 'montre une différence statistiquement significative' : 'ne montre pas de différence significative'} (${groups.length === 2 ? 'Mann-Whitney' : 'Kruskal-Wallis'}, p ${p < .001 ? '' : '= '}${pv(p)}).`);
-        return;
-      }
-      const L = levels(f).filter(l => pairs.some(p => p[0] === l)), D = levels(dv).filter(l => pairs.some(p => p[1] === l));
-      if (L.length < 2 || D.length < 2 || L.length > 8 || D.length > 8) return '';
-      const t = L.map(l => D.map(d => pairs.filter(p => p[0] === l && p[1] === d).length));
-      let { p, weak } = chi2(t), test = 'Khi-deux';
-      if (weak && t.length === 2 && D.length === 2) { p = fisher(t); weak = false; test = 'test exact de Fisher'; }
-      if (!weak) note(f, test, p);
-      let extra = '';
-      if (t.length === 2 && D.length === 2) {
-        const o = oddsRatio(t);
-        extra = ` OR brut de « ${D[0]} » pour « ${L[0]} » contre « ${L[1]} » : ${fr(o.or, 2)} (IC à 95 % : ${fr(o.lo, 2)} - ${fr(o.hi, 2)})${o.fix ? ', avec correction d’une case nulle' : ''}.`;
-      }
-      const verdict = weak ? 'a des effectifs attendus trop faibles : le Khi-deux n’est pas fiable, regroupez des modalités ou utilisez le test exact.' : `${p < .05 ? 'montre une association statistiquement significative' : 'ne montre pas d’association significative'} (${test}, p ${p < .001 ? '' : '= '}${pv(p)}).`;
-      add(`${dv} selon ${f}`, [f, ...D.map(d => `${d} n (%)`)], L.map((l, i) => { const s = t[i].reduce((u, v) => u + v, 0); return [l, ...t[i].map(k => `${k} (${fr(100 * k / s)})`)]; }), verdict + extra, `${L.map((l, i) => { const s = t[i].reduce((u, v) => u + v, 0); return `Pour « ${l} » (n = ${s}) : ${D.map((d, j) => `${fr(100 * t[i][j] / s)} % « ${d} »`).join(', ')}`; }).join('. ')}.`);
-    };
-    html += `<h1>${esc(val('noriaStudyTheme') || 'Résultats de l’étude')}</h1><p>Effectif : ${DATA.length}</p>`;
-    const section = (title, names, fn) => { if (!names.length) return; html += `<h2>${esc(title)}</h2>`; names.forEach(x => { const msg = fn(x); if (msg) html += msg; }); };
-    if (level === 'doctorat') html += '<h2>Analyse statistique</h2><p contenteditable="true">Les variables qualitatives sont décrites par leurs effectifs et pourcentages, les variables quantitatives par la moyenne et l’écart-type. Les associations sont étudiées par le test du Khi-deux ou le test exact de Fisher, les tests de Mann-Whitney ou de Kruskal-Wallis et la corrélation de Spearman, selon les variables. Le seuil de signification est de 5 %. Les OR présentés sont bruts, avec leur intervalle de confiance à 95 %.</p>';
-    const soc = f => socio.test(plain(f));
-    const heads = [...new Set(factors.map(f => titles[f]))].sort((x, y) => factors.some(f => titles[f] === y && soc(f)) - factors.some(f => titles[f] === x && soc(f)));
-    heads.forEach(h => section(h, factors.filter(f => titles[f] === h), describe));
-    section('Variable dépendante', [dv], describe);
-    heads.forEach(h => section(`${h} et ${dv}`, factors.filter(f => titles[f] === h), cross));
-    if (found.length) add(`Synthèse des associations avec ${dv}`, ['Facteur', 'Test', 'p', 'Résultat'], found, 'résume les croisements. La conclusion sur chaque hypothèse reste à rédiger et valider par l’étudiant.', `Proposition de discussion : les facteurs associés sont ${found.filter(r => r[3][0] === 'A').map(r => r[0]).join(', ') || 'aucun'} ; les facteurs sans association significative sont ${found.filter(r => r[3][0] !== 'A').map(r => r[0]).join(', ') || 'aucun'}. Ces associations ne prouvent pas une causalité ; elles sont à comparer avec les études publiées.`);
-    if (left.length) html += `<h2>Variables non retenues</h2>${table(['Variable', 'Raison'], left)}`;
-    return html;
-  }
 
   const anchor = $('descContainer');
   if (!anchor) return;
@@ -223,7 +228,7 @@
       <p>Variables et grands titres (modifiables) :</p>${usable.map(v => `<div style="display:flex;gap:6px"><label style="flex:1"><input type="checkbox" class="plVar" value="${esc(v.name)}" style="width:auto"> ${esc(v.name)}</label><input class="plHead" value="${esc(head(v.name))}" style="flex:1"></div>`).join('')}
       <button class="btn btn-secondary" id="plTitles">Proposer les titres avec l’IA (3 chimis)</button> <button class="btn btn-primary" id="plGo">Produire les résultats</button><p id="plMsg"></p><div id="plOut"></div>`;
     const boxes = [...document.querySelectorAll('.plVar')];
-    const tick = () => { const all = ['master', 'doctorat'].includes($('plMode').value) || !linked.size; boxes.forEach(i => { i.checked = all || linked.has(i.value) || socio.test(plain(i.value)); }); };
+    const tick = () => { const all = ['master', 'doctorat'].includes($('plMode').value) || !linked.size; let k = 0; const max = $('plMode').value === 'bts' ? 5 : 12; boxes.forEach(i => { i.checked = socio.test(plain(i.value)) || (all ? true : linked.has(i.value) && k++ < max); }); };
     $('plMode').onchange = tick;
     tick();
     $('plTitles').onclick = async () => {
@@ -246,7 +251,7 @@
       const heads = [...document.querySelectorAll('.plHead')];
       const titles = Object.fromEntries(boxes.map((i, k) => [i.value, heads[k].value.trim() || 'Variables étudiées']));
       const left = COLS.map(v => v.name).filter(v => v !== dv && !factors.includes(v)).map(v => [v, usable.some(u => u.name === v) ? 'Non cochée' : 'Identifiant, texte libre ou plus de 8 modalités']);
-      $('plOut').innerHTML = `<button class="btn btn-secondary" id="plDl">Télécharger pour Word</button><div id="plDoc" style="overflow-x:auto">${document_(dv, factors, titles, level, left)}</div>`;
+      $('plOut').innerHTML = `<button class="btn btn-secondary" id="plDl">Télécharger pour Word</button><div id="plDoc" style="overflow-x:auto">${document_(dv, factors, titles, level)}</div>`;
       const html = () => $('plDoc').innerHTML.replace(/ contenteditable="true"/g, '');
       $('plDl').onclick = async () => {
         $('plDl').disabled = true;
@@ -261,6 +266,7 @@
         } catch (e) { $('plMsg').textContent = 'Export Word impossible : ' + e.message; }
         $('plDl').disabled = false;
       };
+      $('plMsg').textContent = left.length ? `Non incluses : ${left.map(l => l[0]).join(', ')}.` : '';
       if (!useAI) return;
       if (!signed()) { $('plMsg').textContent = 'Connectez-vous pour utiliser l’IA.'; return; }
       const blocks = [...$('plDoc').querySelectorAll('.bl')];
@@ -274,7 +280,7 @@
         const token = await window.auth.currentUser.getIdToken();
         for (let k = 0; k < blocks.length; k += size) {
           $('plMsg').textContent = `Rédaction de la partie ${k / size + 1} sur ${calls}…`;
-          const items = blocks.slice(k, k + size).map((el, i) => ({ id: k + i, text: 'Grand titre : ' + heading(el) + '\n' + el.querySelector('b').textContent + '\n' + [...el.querySelectorAll('tr')].map(r => [...r.cells].map(x => x.textContent).join(' | ')).join('\n') + '\n' + el.querySelector('.it').textContent }));
+          const items = blocks.slice(k, k + size).map((el, i) => ({ id: k + i, text: 'Grand titre : ' + heading(el) + '\n' + el.querySelector('b').textContent + '\n' + (el.getAttribute('data-d') || '') + '\n' + [...el.querySelectorAll('tr')].map(r => [...r.cells].map(x => x.textContent).join(' | ')).join('\n') + '\n' + el.querySelector('.it').textContent }));
           const res = await fetch('/.netlify/functions/writeResults', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify({ mode, level, theme: val('noriaStudyTheme'), items }) });
           if (!res.ok) { error = (await res.json().catch(() => ({}))).error || `Erreur serveur ${res.status}`; continue; }
           (await res.json()).items.forEach(x => { blocks[x.id].querySelector('.it').textContent += ' ' + x.text; done++; });
