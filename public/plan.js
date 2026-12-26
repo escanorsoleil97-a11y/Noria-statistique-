@@ -231,8 +231,11 @@
     if ($('plRefs') || !$('plGo')) return;
     const known = (root._discReferences && root._discReferences.length ? root._discReferences : extractRefs(root.__noriaDocText));
     $('plGo').insertAdjacentHTML('beforebegin', `<style>@keyframes plIn{0%{transform:translateX(-8px);opacity:0}100%{transform:none;opacity:1}}@media (prefers-reduced-motion:reduce){#plRefMsg{animation:none!important}}</style><div style="margin:12px 0"><p id="plRefMsg" role="status" style="padding:10px;border-radius:8px;font-weight:600;animation:plIn .5s ease-out 1"></p><label for="plRefs">Vos références (une par ligne). Vérifiez-les : elles seront citées telles quelles.</label><textarea id="plRefs" rows="4" style="width:100%">${esc(known.join('\n'))}</textarea></div>`);
-    const show = () => { const n = refList().length, m = $('plRefMsg'); m.textContent = n ? `${n} référence(s) prête(s).` : 'Aucune référence : la discussion sera rédigée sans citations. Collez-les ci-dessous ou continuez sans.'; m.style.background = n ? '#dcfce7' : '#fee2e2'; m.style.color = n ? '#166534' : '#991b1b'; };
+    const show = () => { const n = refList().length, m = $('plRefMsg'); m.textContent = n ? `${n} référence(s) prête(s).` : 'Aucune référence : la discussion sera rédigée sans citations. Collez-les ci-dessous ou continuez sans.'; m.style.background = n ? '#dcfce7' : '#fee2e2'; m.style.color = n ? '#166534' : '#991b1b';
+      const bad = refList().filter(r => !/\((19|20)\d\d[a-z]?\)|\(s\. ?d\.\)/.test(r) || /^\(/.test(r));
+      if (bad.length) { m.textContent += ` À compléter (auteur ou année) : ${bad.map(r => r.slice(0, 40)).join(' ; ')}`; m.style.background = '#fee2e2'; m.style.color = '#991b1b'; } };
     $('plRefs').oninput = show; show();
+    if (val('noriaSpecificObjectives').split(/[\n.;]+/).filter(t => /associ|facteurs|déterminants|lien|influen/i.test(t)).length > 1) $('plRefMsg').insertAdjacentHTML('beforebegin', '<p style="padding:10px;border-radius:8px;background:#fef3c7;color:#92400e;font-weight:600">Vos objectifs semblent viser plusieurs variables dépendantes : mettez un objectif par ligne et choisissez une colonne pour chacun.</p>');
   }
   const clean_ = t => String(t).replace(/\*\*|__|`/g, '');
   const toHtml = t => clean_(t).split('\n').map(l => l.trim()).filter(Boolean).map(l => /^#+\s/.test(l) ? `<h3>${esc(l.replace(/^#+\s*/, ''))}</h3>` : `<p>${esc(l)}</p>`).join('');
@@ -240,18 +243,20 @@
     const doc = $('plDoc'), blocks = [...doc.querySelectorAll('.bl')];
     const textOf = b => [b.querySelector('.cap'), ...b.querySelectorAll('tr'), b.querySelector('.it')].filter(Boolean).map(e => e.tagName === 'TR' ? [...e.cells].map(c => c.textContent).join(' | ') : e.textContent).join('\n');
     const results = [...blocks.filter(b => /Synthèse|ajustée/.test(b.textContent)), ...blocks.filter(b => !/Synthèse|ajustée/.test(b.textContent))].map(textOf).join('\n\n');
-    const theme = val('noriaStudyTheme'), profile = 'master';
+    const theme = val('noriaStudyTheme');
+    const [profile, dp, dmin, dmax, cp, cmin, cmax, reco] = { bts: ['bts', 3, 200, 300, 2, 150, 250, 3], licence: ['licence', 4, 350, 500, 3, 200, 300, 4], doctorat: ['doctorat', 8, 1000, 1500, 5, 500, 700, 6] }[level] || ['master', 6, 600, 900, 4, 300, 450, 5];
+    refs = [...refs].sort((a, b) => a.localeCompare(b, 'fr'));
     const ask = async body => {
       const res = await fetch('/.netlify/functions/generateAcademicText', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify(body) });
       const d = await res.json().catch(() => ({}));
       if (!res.ok || d.error || !d.text) throw new Error(d.message || d.error || `Erreur serveur ${res.status}`);
       return d.text;
     };
-    const discussion = await ask({ textType: 'discussion', theme, objectif: val('noriaGeneralObjective'), results: results.slice(0, 6000), paras: 4, wMin: 300, wMax: 500, profile, structureLabel: 'Rappel des résultats clés, comparaison avec la littérature, limites, implications', hasRefs: refs.length > 0, refStyle: 'apa', references: refs });
+    const discussion = await ask({ textType: 'discussion', theme, objectif: val('noriaGeneralObjective'), results: results.slice(0, 6000), paras: dp, wMin: dmin, wMax: dmax, profile, structureLabel: 'Rappel des résultats clés, comparaison avec la littérature, limites, implications', hasRefs: refs.length > 0, refStyle: 'apa', references: refs });
     doc.insertAdjacentHTML('beforeend', `<h2>Discussion</h2>${toHtml(discussion)}`);
-    const conclusion = await ask({ textType: 'conclusion', theme, results: results.slice(0, 4000), discussionText: clean_(discussion).slice(0, 1200), paras: 3, wMin: 200, wMax: 300, recoCount: 5, recoTarget: 'auto', profile, structureLabel: 'Synthèse, réponse à la problématique, recommandations numérotées, perspectives' });
+    const conclusion = await ask({ textType: 'conclusion', theme, results: results.slice(0, 4000), discussionText: clean_(discussion).slice(0, 1200), paras: cp, wMin: cmin, wMax: cmax, recoCount: reco, recoTarget: 'auto', profile, structureLabel: 'Synthèse, réponse à la problématique, recommandations numérotées, perspectives' });
     doc.insertAdjacentHTML('beforeend', `<h2>Conclusion et recommandations</h2>${toHtml(conclusion)}`);
-    if (refs.length) doc.insertAdjacentHTML('beforeend', `<h2>Références bibliographiques</h2>${refs.map(r => `<p>${esc(r)}</p>`).join('')}`);
+    if (refs.length) doc.insertAdjacentHTML('beforeend', `<h2>Références bibliographiques</h2>${refs.map(r => `<p class="ref" style="padding-left:1.27cm;text-indent:-1.27cm">${esc(r)}</p>`).join('')}`);
   }
   root.__plExtractRefs = extractRefs;
 
@@ -401,7 +406,7 @@
       }
       const cap = el.getAttribute('class') === 'cap';
       const heading = { H1: d.HeadingLevel.TITLE, H2: d.HeadingLevel.HEADING_1, H3: d.HeadingLevel.HEADING_2 }[tag];
-      out.push(new d.Paragraph({ heading, alignment: cap || tag === 'H1' ? 'center' : tag === 'P' ? 'both' : 'left', keepNext: cap, spacing: { before: 120, after: 120 }, children: [new d.TextRun({ text: el.textContent, bold: cap })] }));
+      out.push(new d.Paragraph({ heading, alignment: cap || tag === 'H1' ? 'center' : tag === 'P' ? 'both' : 'left', indent: el.getAttribute('class') === 'ref' ? { left: 720, hanging: 720 } : undefined, keepNext: cap, spacing: { before: 120, after: 120 }, children: [new d.TextRun({ text: el.textContent, bold: cap })] }));
     };
     [...rootEl.children].forEach(walk);
     return new d.Document({ sections: [{ children: out }] });
