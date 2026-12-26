@@ -90,10 +90,10 @@
   const bar = document.createElement('div');
   bar.className = 'card';
   bar.innerHTML = `<details id="agTheme"><summary><b>Thème de l’étude</b></summary><div></div></details>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+    <details><summary>Regrouper (facultatif)</summary><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
     <button class="btn btn-primary" id="agAI">Regrouper avec l’IA (${COST} chimis)</button>
     <button class="btn btn-secondary" id="agFree">Regrouper sans IA (gratuit)</button>
-    <button class="btn btn-secondary" id="agUndo">Annuler le regroupement</button></div><div id="agPanel"></div>`;
+    <button class="btn btn-secondary" id="agUndo">Annuler le regroupement</button></div></details><div id="agPanel"></div>`;
   box.parentElement.insertBefore(bar, box);
   $('agTheme').ontoggle = () => {
     $('agTheme').lastElementChild.innerHTML = [['Thème', 'noriaStudyTheme'], ['Objectif général', 'noriaGeneralObjective'], ['Objectifs spécifiques', 'noriaSpecificObjectives']]

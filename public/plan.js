@@ -241,26 +241,47 @@
     const usable = COLS.filter(v => !skip.test(plain(v.name)) && (v.type === 'num' || levels(v.name).length <= 8));
     const text = plain(val('noriaStudyTheme') + ' ' + val('noriaGeneralObjective') + ' ' + val('noriaSpecificObjectives'));
     const key = n => plain(n).replace(/[^a-z]/g, '').replace(/s$/, '');
-    const twins = usable.map(v => [v.name, usable.find(o => o.name !== v.name && usable.indexOf(o) > usable.indexOf(v) && key(o.name) === key(v.name))]).filter(t => t[1]).map(t => [t[0], t[1].name]);
-    const said = n => { const k = key(n); return (k.length > 2 && text.includes(k)) || (k === 'imc' && text.includes('masse corporelle')) || plain(n).split(/[^a-z]+/).some(w => w.length > 4 && !/valeur|total/.test(w) && text.includes(w.slice(0, 6))); };
-    const after = text.split(/relation avec|selon|en fonction de/).slice(1).join(' ');
-    const guess = usable.find(v => v.type === 'cat' && levels(v.name).length <= 8 && (after.includes(key(v.name)) || (key(v.name) === 'imc' && after.includes('masse corporelle'))));
-    const opts = list => list.map(v => `<option value="${esc(v.name)}"${guess && v.name === guess.name ? ' selected' : ''}>${esc(v.name)}</option>`).join('');
-    $('plPanel').innerHTML = `<p><b>1. Variables qui se ressemblent</b></p>${twins.map((t, i) => `<div>${esc(t[0])} / ${esc(t[1])} <button class="btn btn-secondary plMerge" data-i="${i}">Fusionner</button></div>`).join('') || '<p>Aucune détectée par le nom.</p>'}
-      <p><b>2. Que voulez-vous faire ?</b></p><select id="plGoal"><option value="">Je ne sais pas</option><option value="describe">Décrire une situation</option><option value="compare">Comparer des groupes (ex. : selon l’IMC)</option><option value="factors">Chercher ce qui est lié à un résultat</option></select><p id="plHelp">Exemples : « Que savent les élèves ? » = décrire. « La glycémie change-t-elle selon l’IMC ? » = comparer. « Qu’est-ce qui influence l’observance ? » = chercher les liens.</p>
-      <div id="plByBox"><p><b>Selon quelle variable comparer ?</b></p><select id="plBy"><option value="">— Choisir —</option>${opts(usable.filter(v => v.type === 'cat'))}</select><p>Si votre variable est un nombre, créez d’abord des classes.</p></div>
-      <p><b>3. Vos variables</b> (★ = citée dans le thème ou les objectifs)</p>${usable.map(v => `<div style="display:flex;gap:6px;flex-wrap:wrap;margin:3px 0"><span style="flex:1">${said(v.name) ? '★ ' : ''}${esc(v.name)}</span><select class="plRole" data-v="${esc(v.name)}" style="width:auto"><option value="keep">Garder</option><option value="dv">Résultat étudié</option><option value="hide">Masquer</option></select><input class="plHead" value="${esc((root.noriaSectionOf && noriaSectionOf(v.name)) || 'Autres variables')}" style="flex:1"></div>`).join('')}
+    const twins = [];
+    usable.forEach((v, i) => usable.slice(i + 1).forEach(o => { if (key(o.name) === key(v.name)) twins.push([v.name, o.name]); }));
+    const said = n => { const k = key(n); return (k.length > 2 && text.includes(k)) || plain(n).replace(/valeur|total/g, ' ').split(/[^a-z]+/).some(w => w.length > 4 && text.includes(w.slice(0, 6))); };
+    const after = text.split(/relation avec|en fonction de|association entre/).slice(1).join(' ');
+    // La variable citée en premier après « en relation avec » l'emporte.
+    const at = v => { const p = [after.indexOf(key(v.name)), key(v.name) === 'imc' ? after.indexOf('masse corporelle') : -1].filter(x => x >= 0 && key(v.name).length > 2); return p.length ? Math.min(...p) : Infinity; };
+    const guess = usable.filter(v => v.type === 'cat' && at(v) < Infinity).sort((a, b) => at(a) - at(b))[0];
+    const isNum = n => COLS.find(c => c.name === n).type === 'num';
+    const found = usable.filter(v => said(v.name) && !socio.test(plain(v.name)) && !/^(imc|poid|taille)/.test(key(v.name)) && (v.type === 'num' || !usable.some(o => o.type === 'num' && key(o.name) === key(v.name)))).map(v => v.name);
+    // Deux colonnes numériques proches : on demande, on ne devine pas.
+    const doubt = twins.filter(t => t.every(n => found.includes(n) && isNum(n)));
+    const sure = found.filter(n => !doubt.some(t => t.includes(n)));
+    const goal0 = !found.length ? '' : guess ? 'compare' : /facteur|determinant|influenc|associ/.test(text) ? 'factors' : 'describe';
+    const names = sure.concat(doubt.map(t => t.join(' ou '))).join(', ');
+    const question = !goal0 ? 'Je n’ai pas compris votre thème. Ouvrez « Modifier » et répondez aux questions.' : goal0 === 'compare' ? `Voulez-vous voir si ${names} changent selon ${guess.name} ?` : goal0 === 'factors' ? `Voulez-vous chercher ce qui est lié à ${names} ?` : `Voulez-vous décrire ${names} et les autres variables ?`;
+    const boxes_ = (cls, on) => usable.map(v => `<label style="display:inline-block;margin:2px 10px 2px 0"><input type="checkbox" class="${cls}" value="${esc(v.name)}" style="width:auto"${on.includes(v.name) ? ' checked' : ''}> ${esc(v.name)}</label>`).join('');
+    $('plPanel').innerHTML = `<p><b>${esc(question)}</b></p>
+      ${doubt.map((t, i) => `<p>Quelle colonne utiliser ? <select class="plPick" style="width:auto"><option value="">— Choisir —</option>${t.map(n => `<option>${esc(n)}</option>`).join('')}</select></p>`).join('')}
       <label>Niveau</label><select id="plMode"><option value="bts">BTS — très court</option><option value="licence">Licence — court</option><option value="master">Master — détaillé</option><option value="doctorat">Doctorat — complet</option></select>
-      <label>Rédaction</label><select id="plAI"><option value="">Sans IA (gratuit)</option><option value="1">Avec IA (chimis)</option></select>
-      <button class="btn btn-primary" id="plGo">Produire les résultats</button><p id="plMsg"></p><div id="plOut"></div>`;
-    const roles = [...document.querySelectorAll('.plRole')], heads = [...document.querySelectorAll('.plHead')];
-    $('plGoal').onchange = () => { $('plByBox').style.display = $('plGoal').value === 'compare' ? '' : 'none'; };
-    $('plGoal').onchange();
+      <button class="btn btn-primary" id="plGo">Oui, produire</button>
+      <details id="plEdit"${goal0 ? '' : ' open'}><summary>Modifier</summary>
+        <p><b>Que voulez-vous faire ?</b></p><select id="plGoal"><option value="">Je ne sais pas</option><option value="describe">Décrire seulement</option><option value="compare">Comparer des groupes</option><option value="factors">Chercher les liens</option></select>
+        <p><b>Résultats à étudier</b></p>${boxes_('plDv', sure)}
+        <p><b>Comparer selon</b> (si vous comparez des groupes)</p><select id="plBy"><option value="">— Choisir —</option>${usable.filter(v => v.type === 'cat').map(v => `<option${guess && v.name === guess.name ? ' selected' : ''}>${esc(v.name)}</option>`).join('')}</select>
+        <p><b>Colonnes à ignorer</b></p>${boxes_('plSkip', [])}
+        <details><summary>Grands titres</summary>${usable.map(v => `<div>${esc(v.name)} <input class="plHead" data-v="${esc(v.name)}" value="${esc((root.noriaSectionOf && noriaSectionOf(v.name)) || 'Autres variables')}"></div>`).join('')}<button class="btn btn-secondary" id="plTitles">Proposer les titres avec l’IA (3 chimis)</button></details>
+        <label>Rédaction</label><select id="plAI"><option value="">Sans IA (gratuit)</option><option value="1">Avec IA (chimis)</option></select>
+      </details>
+      ${twins.length ? `<details><summary>Colonnes qui se ressemblent (${twins.length})</summary>${twins.map((t, i) => `<div>${esc(t[0])} / ${esc(t[1])} <button class="btn btn-secondary plMerge" data-i="${i}">Fusionner</button> ${t.map(n => `<button class="btn btn-secondary plHide" data-v="${esc(n)}">Ignorer ${esc(n)}</button>`).join(' ')}</div>`).join('')}</details>` : ''}
+      <p id="plMsg"></p><div id="plOut"></div>`;
+    $('plGoal').value = goal0;
+    const checked = cls => [...document.querySelectorAll('.' + cls)].filter(i => i.checked).map(i => i.value);
+    document.querySelectorAll('.plHide').forEach(btn => { btn.onclick = () => {
+      const n = btn.getAttribute('data-v');
+      document.querySelectorAll('.plSkip').forEach(i => { if (i.value === n) i.checked = true; });
+      btn.textContent = `${n} ignorée`;
+    }; });
     document.querySelectorAll('.plMerge').forEach(btn => { btn.onclick = () => {
       const [a, b] = twins[Number(btn.getAttribute('data-i'))], x = col(a), y = col(b);
-      const same = (u, v) => u === v || noriaParseNum(u) === noriaParseNum(v);
-      const bad = x.filter((u, i) => u !== null && y[i] !== null && !same(u, y[i])).length;
-      if (bad) return alert(`Fusion impossible : ${bad} valeurs se contredisent. Gardez une colonne et masquez l’autre.`);
+      const bad = x.filter((u, i) => u !== null && y[i] !== null && u !== y[i] && noriaParseNum(u) !== noriaParseNum(y[i])).length;
+      if (bad) return alert(`Fusion impossible : ${bad} valeurs différentes. Ignorez l’une des deux colonnes.`);
       const name = `${a}_fusion`;
       if (COLS.some(c => c.name === name)) return;
       DATA.forEach((r, i) => { r[name] = x[i] ?? y[i] ?? ''; });
@@ -268,18 +289,33 @@
       initDataUI();
       $('plOpen').onclick();
     }; });
+    $('plTitles').onclick = async () => {
+      const list = usable.map(v => v.name);
+      if (!confirm('Les titres par IA coûtent 3 chimis. Continuer ?')) return;
+      try {
+        const res = await fetch('/.netlify/functions/autoGroup', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await window.auth.currentUser.getIdToken() }, body: JSON.stringify({ theme: val('noriaStudyTheme'), objectives: text, variables: list.map(n => ({ name: n, options: isNum(n) ? [] : levels(n) })) }) });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error);
+        const heads = [...document.querySelectorAll('.plHead')];
+        data.groups.forEach(g => g.ids.forEach(i => heads.forEach(h => { if (h.getAttribute('data-v') === list[i]) h.value = g.title; })));
+        $('plMsg').textContent = 'Titres proposés : vérifiez-les.';
+      } catch (e) { $('plMsg').textContent = 'Titres non proposés : ' + e.message; }
+    };
     $('plGo').onclick = async () => {
       const level = $('plMode').value, goal = $('plGoal').value, by = $('plBy').value, mode = level === 'master' || level === 'doctorat' ? 'detail' : 'court', useAI = !!$('plAI').value;
-      if (!goal) return alert('Choisissez ce que vous voulez faire (question 2).');
-      const dvs = roles.filter(r => r.value === 'dv').map(r => r.getAttribute('data-v')).filter(n => goal !== 'compare' || n !== by);
-      if (goal !== 'describe' && !dvs.length) return alert('Marquez au moins une variable « Résultat étudié ».');
-      if (goal === 'compare' && !by) return alert('Choisissez la variable de comparaison.');
-      if (!confirm(goal === 'describe' ? 'Vous voulez décrire vos variables. Est-ce exact ?' : goal === 'compare' ? `Vous comparez ${dvs.join(', ')} selon ${by}. Est-ce exact ?` : `Vous cherchez ce qui est lié à ${dvs.join(', ')}. Est-ce exact ?`)) return;
-      const keep = roles.filter(r => r.value === 'keep').map(r => r.getAttribute('data-v'));
-      const rest = keep.filter(n => !(goal === 'compare' && n === by));
+      const ignored = checked('plSkip'), picks = [...document.querySelectorAll('.plPick')].map(i => i.value);
+      if (!goal) { $('plEdit').open = true; return alert('Ouvrez « Modifier » et dites ce que vous voulez faire.'); }
+      if (picks.some((v, i) => !v && !doubt[i].some(n => ignored.includes(n) || checked('plDv').includes(n)))) return alert('Choisissez la colonne à utiliser.');
+      const dvs = [...new Set(checked('plDv').concat(picks.filter(Boolean)))].filter(n => !ignored.includes(n) && (goal !== 'compare' || n !== by));
+      if (goal !== 'describe' && !dvs.length) { $('plEdit').open = true; return alert('Cochez au moins un résultat à étudier.'); }
+      if (goal === 'compare' && !by) { $('plEdit').open = true; return alert('Choisissez « Comparer selon ».'); }
+      // La colonne non retenue d'un doute n'entre pas dans le document.
+      const other = doubt.flat().filter(n => !dvs.includes(n));
+      const rest = usable.map(v => v.name).filter(n => !dvs.includes(n) && !ignored.includes(n) && !other.includes(n) && !(goal === 'compare' && n === by));
       const factors = goal === 'compare' ? [by] : rest;
-      const titles = Object.fromEntries(roles.map((r, k) => [r.getAttribute('data-v'), heads[k].value.trim() || 'Autres variables']));
-      const left = roles.filter(r => r.value === 'hide').map(r => [r.getAttribute('data-v')]);
+      const titles = Object.fromEntries(usable.map(v => [v.name, 'Autres variables']));
+      document.querySelectorAll('.plHead').forEach(h => { titles[h.getAttribute('data-v')] = h.value.trim() || 'Autres variables'; });
+      const left = ignored.concat(other).map(n => [n]);
       $('plOut').innerHTML = `<button class="btn btn-secondary" id="plDl">Télécharger pour Word</button><div id="plDoc" style="overflow-x:auto">${goal === 'compare' ? document_(dvs, factors, titles, level, goal, rest) : document_(dvs, rest, titles, level, goal)}</div>`;
       const html = () => $('plDoc').innerHTML.replace(/ contenteditable="true"/g, '');
       $('plDl').onclick = async () => {
