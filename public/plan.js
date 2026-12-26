@@ -275,8 +275,17 @@
       const t = L.map(l => D.map(d => pairs.filter(q => q[0] === l && q[1] === d).length));
       let { p, weak } = chi2(t), name = 'Khi-deux', extra = '';
       if (weak && L.length === 2 && D.length === 2) { p = fisher(t); weak = false; name = 'Fisher'; }
-      if (L.length === 2 && D.length === 2) { const o = oddsRatio(t); extra = ` OR brut de « ${D[0]} » pour « ${L[0]} » contre « ${L[1]} » : ${fr(o.or, 2)} [${fr(o.lo, 2)} - ${fr(o.hi, 2)}]${o.fix ? ' (case nulle corrigée)' : ''}.`; }
-      return { f, p, weak, name, extra, head: [f, ...D.map(d => `${d} n (%)`)], rows: L.map((l, i) => { const s = t[i].reduce((u, v) => u + v, 0); return [l, ...t[i].map(k => `${k} (${fr(100 * k / s)})`)]; }) };
+      const head = [f, ...D.map(d => `${d} n (%)`)];
+      const rows = L.map((l, i) => { const s = t[i].reduce((u, v) => u + v, 0); return [l, ...t[i].map(k => `${k} (${fr(100 * k / s)})`)]; });
+      let ors = '';
+      if (D.length === 2) {
+        const e = D.indexOf(D.find(d => /^(oui|yes)$/.test(plain(d))) || D[1]);
+        const cells = L.map((l, i) => { if (!i) return 'Réf.'; const o = oddsRatio([[t[i][e], t[i][1 - e]], [t[0][e], t[0][1 - e]]]); return `${fr(o.or, 2)} [${fr(o.lo, 2)} - ${fr(o.hi, 2)}]${o.fix ? ' *' : ''}`; });
+        head.push('OR brut [IC 95 %]'); rows.forEach((r, i) => r.push(cells[i]));
+        ors = L.slice(1).map((l, i) => `${l} / ${L[0]} : ${cells[i + 1]}`).join(' ; ');
+        extra = ` L’OR brut porte sur la réponse « ${D[e]} », avec « ${L[0]} » comme référence.${cells.some(c => c.endsWith('*')) ? ' * : case nulle corrigée (0,5).' : ''}`;
+      }
+      return { f, p, weak, name, extra, ors, head, rows };
     };
     const verdict = r => r.weak ? 'comporte des effectifs trop faibles pour conclure.' : `${r.p < .05 ? 'montre une association statistiquement significative' : 'ne montre pas d’association significative'} (${r.name}, p ${r.p < .001 ? '' : '= '}${pv(r.p)}).`;
     const all = factors, targets = (objs || []).map(o => o.v);
@@ -295,7 +304,8 @@
     const res = links ? factors.map(test).filter(Boolean) : [];
     if (!res.length) return;
     part(`Facteurs associés à la variable « ${dv} »`);
-    const recap = () => add(`Synthèse des associations avec ${dv}`, ['Facteur', 'Test', 'p', 'Conclusion'], res.map(r => [r.f, r.name, r.weak ? '-' : pv(r.p), r.weak ? 'Effectifs insuffisants' : r.p < .05 ? 'Significatif' : 'Non significatif']), `résume les croisements : ${res.filter(r => !r.weak && r.p < .05).map(r => r.f).join(', ') || 'aucun facteur'} ${res.filter(r => !r.weak && r.p < .05).length > 1 ? 'sont associés' : 'est associé'} à ${dv}.`);
+    const hasOR = res.some(r => r.ors), ref = D => hasOR ? ` L’OR brut porte sur la réponse « ${D} ».${res.some(r => (r.ors || '').includes('*')) ? ' * : case nulle corrigée (0,5).' : ''}` : '';
+    const recap = () => add(`Synthèse des associations avec ${dv}`, ['Facteur', 'Test', 'p', 'Conclusion', ...(hasOR ? ['OR brut [IC 95 %]'] : [])], res.map(r => [r.f, r.name, r.weak ? '-' : pv(r.p), r.weak ? 'Effectifs insuffisants' : r.p < .05 ? 'Significatif' : 'Non significatif', ...(hasOR ? [r.ors || '-'] : [])]), `résume les croisements : ${res.filter(r => !r.weak && r.p < .05).map(r => r.f).join(', ') || 'aucun facteur'} ${res.filter(r => !r.weak && r.p < .05).length > 1 ? 'sont associés' : 'est associé'} à ${dv}.${ref(levels(dv).find(d => /^(oui|yes)$/.test(plain(d))) || levels(dv)[1])}`);
     if (bts) recap();
     else { res.forEach(r => { sub(`${r.f} et ${dv}`); add(`${dv} selon ${r.f}`, r.head, r.rows, verdict(r) + (r.extra || '')); }); if (long) { sub('Synthèse'); recap(); } }
       adjusted(factors);
