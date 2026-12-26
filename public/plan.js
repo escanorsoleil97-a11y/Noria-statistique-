@@ -63,7 +63,7 @@
   // Classement fixe des candidates : mêmes données et même thème = même réponse.
   const plain = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const skip = /^(id|n°|numero|code|nom|prenom|tel|e-?mail|horodat|timestamp|date)(\b|_|$)/;
-  const socio = /(^|\b|_)(age|sexe|genre|profession|niveau d|situation|statut|residence|quartier|anciennete|religion)/;
+  const socio = /(^|\b|_)(age|sexe|genre|profession|niveau d|instruction|revenu|situation|statut|residence|quartier|anciennete|religion)/;
   function rank(vars, text) {
     const words = [...new Set(plain(text).match(/[a-z]{4,}/g) || [])].map(w => w.slice(0, 6));
     return vars.filter(v => v.levels >= 2 && !skip.test(plain(v.name)) && !(v.type === 'cat' && v.levels > 8)).map(v => {
@@ -73,7 +73,54 @@
       return { name: v.name, s, first, why: (hit.length ? 'reprend des mots du thème ou de l’objectif' : 'aucun mot commun avec le thème : à vérifier') + (v.levels === 2 ? ', 2 modalités' : '') };
     }).sort((a, b) => b.s - a.s || a.first - b.first || a.name.localeCompare(b.name));
   }
-  if (typeof module !== 'undefined') module.exports = { chiP, chi2, kruskal, oddsRatio, rank, fisher, spearman };
+  // Un score et ses questions ne s'expliquent pas entre eux ; sinon on garde le niveau, à défaut le score.
+  function clean(dv, factors, meta) {
+    let out = factors.filter(f => f !== dv);
+    Object.values(meta || {}).forEach(m => {
+      const family = [m.score, m.level, ...m.cols].filter(Boolean);
+      if (family.includes(dv)) out = out.filter(f => !family.includes(f));
+      else { const keep = [m.level, m.score].find(x => x && out.includes(x)); if (keep) out = out.filter(f => f === keep || !family.includes(f)); }
+    });
+    return out;
+  }
+  // Régression logistique (Newton). null = modèle impossible ou instable.
+  function logistic(X, y) {
+    const k = X[0].length; let b = Array(k).fill(0);
+    for (let it = 0; it < 30; it++) {
+      const g = Array(k).fill(0), H = Array.from({ length: k }, (_, i) => Array.from({ length: 2 * k }, (_, j) => j === k + i ? 1 : 0));
+      X.forEach((x, n) => {
+        const m = 1 / (1 + Math.exp(-x.reduce((t, v, i) => t + v * b[i], 0)));
+        for (let i = 0; i < k; i++) { g[i] += x[i] * (y[n] - m); for (let j = 0; j < k; j++) H[i][j] += x[i] * x[j] * m * (1 - m); }
+      });
+      for (let i = 0; i < k; i++) {
+        let r = i; for (let q = i + 1; q < k; q++) if (Math.abs(H[q][i]) > Math.abs(H[r][i])) r = q;
+        [H[i], H[r]] = [H[r], H[i]];
+        const d = H[i][i]; if (!(Math.abs(d) > 1e-9)) return null;
+        H[i] = H[i].map(v => v / d);
+        for (let q = 0; q < k; q++) if (q !== i) { const f = H[q][i]; H[q] = H[q].map((v, j) => v - f * H[i][j]); }
+      }
+      const V = H.map(r => r.slice(k)), step = V.map(r => r.reduce((t, v, j) => t + v * g[j], 0));
+      b = b.map((v, i) => v + step[i]);
+      if (Math.max(...step.map(Math.abs)) < 1e-7) return V.some((r, i) => !(r[i] > 0 && r[i] < 100)) ? null : { b, se: V.map((r, i) => Math.sqrt(r[i])) };
+    }
+    return null;
+  }
+  // « Évaluer les connaissances » devient « Évaluation des connaissances ».
+  const NOUNS = { evaluer: 'Évaluation', determiner: 'Détermination', identifier: 'Identification', decrire: 'Description', comparer: 'Comparaison', analyser: 'Analyse', mesurer: 'Mesure', estimer: 'Estimation', rechercher: 'Recherche', etudier: 'Étude', explorer: 'Exploration', apprecier: 'Appréciation' };
+  function heading_(text) {
+    const t = String(text).trim().replace(/[.;:]+$/, ''), m = t.match(/^(\S+)\s+(les?|la|l[’'])\s*(.+)$/i);
+    const noun = m && NOUNS[m[1].normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()];
+    if (!noun) return t;
+    const art = m[2].toLowerCase(), de = art === 'les' ? 'des ' : art === 'le' ? 'du ' : art === 'la' ? 'de la ' : 'de l’';
+    return `${noun} ${de}${m[3]}`;
+  }
+  // Texte blanc ou noir selon la couleur choisie.
+  const colors = () => {
+    const get = (k, d) => { try { const v = root.localStorage.getItem(k); return /^#[0-9a-f]{6}$/i.test(v) ? v : d; } catch (e) { return d; } };
+    const head = get('noriaTableColor', '#1f4e79'), bar = get('noriaFigureColor', '#1f4e79'), n = parseInt(head.slice(1), 16);
+    return { head, bar, text: (n >> 16) * 0.299 + (n >> 8 & 255) * 0.587 + (n & 255) * 0.114 > 150 ? '#111111' : '#ffffff' };
+  };
+  if (typeof module !== 'undefined') module.exports = { heading_, logistic, clean, chiP, chi2, kruskal, oddsRatio, rank, fisher, spearman };
   if (!root.document) return;
 
   // ---------- écran ----------
@@ -85,27 +132,96 @@
   const miss = v => noriaIsMissing(v);
   const col = n => DATA.map(r => miss(r[n]) ? null : String(r[n]).trim());
   const levels = n => { const l = [...new Set(col(n).filter(v => v !== null))]; const o = (root.__classOrder || {})[n]; return l.sort((a, b) => o ? o.indexOf(a) - o.indexOf(b) : a.localeCompare(b, 'fr', { numeric: true })); };
-  const candidates = () => rank(COLS.map(c => ({ name: c.name, type: c.type, levels: levels(c.name).length })), val('noriaStudyTheme') + ' ' + val('noriaGeneralObjective'));
-
-  // Le bouton d'assistance du bivarié et de la régression utilise le même classement.
-  root.aiChoixVariableDependante = ctx => {
-    const best = DATA.length && candidates()[0];
-    if (!best) return alert('Chargez des données avec au moins une variable exploitable.');
-    const sel = $(ctx === 'biv' ? 'rowVarSelect' : 'regDepVar');
-    if (sel && confirm(`Variable dépendante proposée : ${best.name}\n(${best.why}).\nL’utiliser ?`)) { sel.value = best.name; sel.dispatchEvent(new Event('change')); }
+  // ---------- assistance au choix de la variable dépendante ----------
+  // L'IA propose, le serveur vérifie, l'utilisateur valide. Rien n'est appliqué
+  // ni présélectionné sans son accord ; aucun choix par mots-clés.
+  const missingPct = n => DATA.length ? Math.round(1000 * col(n).filter(v => v === null).length / DATA.length) / 10 : 0;
+  async function suggest(context) {
+    if (!(window.auth && window.auth.currentUser)) throw new Error('Connectez-vous pour utiliser l’assistance IA. Vous pouvez aussi choisir la variable vous-même.');
+    if (!val('noriaStudyTheme') && !val('study_theme')) throw new Error('Renseignez d’abord le thème de l’étude.');
+    const varsExactes = COLS.map((c, i) => `${i + 1}. "${c.name}" [${c.type === 'num' ? 'quantitative' : 'qualitative'}] — ${c.type === 'num' ? 'valeurs numériques' : levels(c.name).length + ' modalités'}, ${missingPct(c.name).toFixed(1)}% manquants`).join('\n');
+    const res = await fetch('/.netlify/functions/suggestVariable', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await window.auth.currentUser.getIdToken() }, body: JSON.stringify({ theme: val('noriaStudyTheme') || val('study_theme'), generalObjective: val('noriaGeneralObjective'), specificObjectives: val('noriaSpecificObjectives'), context, needType: 'any', varsExactes, variableNames: COLS.map(c => c.name) }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.error) throw new Error(data.error || 'Assistance IA indisponible. Choisissez la variable vous-même.');
+    return data;
+  }
+  // Texte de la proposition (tout ce qui vient de l'IA ou des données est échappé)
+  const explain = d => {
+    const title = d.variable_dependante ? `Proposition à valider : ${d.variable_dependante}` : d.statut === 'aucune' ? 'Aucune variable de votre base ne semble mesurer le phénomène étudié' : 'Pas de proposition';
+    const notes = (d.avertissements || []).concat(d.variable_dependante && d.confiance !== 'elevee' ? ['Proposition incertaine : vérifiez-la avec votre encadreur.'] : []);
+    return `<strong>${esc(title)}</strong><br>${esc(d.justification || '')}${notes.map(n => `<br>⚠️ ${esc(n)}`).join('')}`;
   };
+
+  root.aiChoixVariableDependante = async ctx => {
+    if (typeof DATA === 'undefined' || !DATA.length) return alert('Chargez d’abord vos données.');
+    const biv = ctx === 'biv', id = s => $((biv ? 'aiChoixBiv' : 'aiChoixReg') + s);
+    const btn = $(biv ? 'btnAideChoixBiv' : 'btnAideChoixReg'), sel = $(biv ? 'rowVarSelect' : 'regDepVar');
+    const bloc = $(biv ? 'aiChoixBlocBiv' : 'aiChoixBlocReg'), text = id('Justif'), pill = id('VD'), list = id('VI');
+    bloc.style.display = 'block'; pill.style.display = 'none'; list.innerHTML = '';
+    text.innerHTML = '⏳ L’IA lit le thème, les objectifs et les variables…';
+    if (btn) btn.disabled = true;
+    try {
+      const d = await suggest(biv ? 'biv' : 'reg'), vd = d.variable_dependante, vis = d.variables_independantes_suggerees || [];
+      text.innerHTML = explain(d);
+      if (vd) {
+        list.innerHTML = vis.map(v => `<span class="vi-tag">${esc(v)}</span>`).join('') + '<div style="margin-top:8px"><button type="button" class="btn btn-primary noriaUseVD">✅ Utiliser cette variable</button></div>';
+        list.querySelector('.noriaUseVD').onclick = ev => {
+          if (![...sel.options].some(o => o.value === vd)) return alert('Cette variable n’est plus dans la liste. Relancez l’assistance.');
+          window.NORIA_VD = vd; sel.value = vd; sel.dispatchEvent(new Event('change', { bubbles: true }));
+          ev.target.textContent = 'Variable appliquée';
+          ev.target.disabled = true;
+          if (vis.length) setTimeout(() => document.querySelectorAll((biv ? '#colVarList' : '#regIndepVarList') + ' input[type="checkbox"]').forEach(cb => { cb.checked = cb.value !== vd && vis.includes(cb.value); }), 300);
+        };
+      }
+    } catch (e) { text.textContent = e.message; }
+    if (btn) btn.disabled = false;
+  };
+
+  // Onglet Méthodologie : même principe (l'IA propose, l'étudiant valide), en mots simples.
+  root.proposeNoriaTargets = async () => {
+    const out = $('noriaTargetProposal');
+    if (typeof DATA === 'undefined' || !DATA.length) { out.textContent = 'Importez d’abord votre fichier.'; return; }
+    out.textContent = '⏳ Noria cherche la variable à étudier…';
+    try {
+      const d = await suggest('biv'), vd = d.variable_dependante;
+      const why = esc(d.justification || ''), notes = (d.avertissements || []).map(n => `<br>⚠️ ${esc(n)}`).join('');
+      if (!vd) {
+        out.innerHTML = `<b>${d.statut === 'aucune' ? 'Noria n’a pas trouvé la bonne variable dans votre fichier.' : 'Noria ne peut pas proposer pour le moment.'}</b><br>${why}<br>Choisissez vous-même dans « Variable à étudier » ci-dessous, ou demandez à votre encadreur.`;
+        return;
+      }
+      out.innerHTML = `<b>Voulez-vous étudier : ${esc(vd)} ?</b><br>${why}${notes}${d.confiance !== 'elevee' ? '<br>⚠️ Noria n’est pas sûr : vérifiez avec votre encadreur.' : ''}<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn btn-primary" id="mtYes">Oui, c’est ça</button><button type="button" class="btn btn-secondary" id="mtNo">Non, je choisis moi-même</button></div>`;
+      $('mtYes').onclick = () => {
+        const y = $('nmaY');
+        if (!y || ![...y.options].some(o => o.value === vd)) { out.textContent = 'Cette variable n’est plus dans votre fichier. Recommencez.'; return; }
+        y.value = vd; window.NORIA_VD = vd; y.dispatchEvent(new Event('change', { bubbles: true }));
+        out.innerHTML = `✅ Variable à étudier : <b>${esc(vd)}</b>. Cliquez sur « Valider le cadrage et continuer ».`;
+      };
+      $('mtNo').onclick = () => { out.textContent = 'D’accord. Choisissez dans « Variable à étudier » ci-dessous.'; if ($('nmaY')) $('nmaY').focus(); };
+    } catch (e) { out.textContent = e.message; }
+  };
+
+  // Aucune analyse tant que la variable à étudier n'est pas choisie.
+  [['runBivariateAnalyses', 'rowVarSelect'], ['runRegression', 'regDepVar']].forEach(([fn, id]) => {
+    const run = root[fn];
+    if (typeof run !== 'function') return;
+    root[fn] = function () {
+      const sel = $(id);
+      if (sel && sel.options.length && !sel.value) { alert('Choisissez d’abord la variable à étudier.'); sel.focus(); return; }
+      return run.apply(this, arguments);
+    };
+  });
 
   const signed = () => !!(window.auth && window.auth.currentUser);
   const heading = el => { while (el && el.tagName !== 'H2') el = el.previousElementSibling; return el ? el.textContent : ''; };
   const TD = 'border:1px solid #c7d2e5;padding:5px 8px;color:#111;';
-  const table = (head, rows) => `<table style="border-collapse:collapse;width:100%"><tr>${head.map(h => `<th style="${TD}background:#1f4e79;color:#fff">${esc(h)}</th>`).join('')}</tr>${rows.map((r, i) => `<tr>${r.map((c, j) => `<td style="${TD}background:${i % 2 ? '#eef3fa' : '#fff'};text-align:${j ? 'center' : 'left'}">${esc(c)}</td>`).join('')}</tr>`).join('')}</table>`;
+  const table = (head, rows) => `<table style="border-collapse:collapse;width:100%"><tr>${head.map(h => `<th style="${TD}background:${colors().head};color:${colors().text}">${esc(h)}</th>`).join('')}</tr>${rows.map((r, i) => `<tr>${r.map((c, j) => `<td style="${TD}background:${i % 2 ? '#eef3fa' : '#fff'};text-align:${j ? 'center' : 'left'}">${esc(c)}</td>`).join('')}</tr>`).join('')}</table>`;
 
-  function document_(dv, factors, titles, level) {
+  function document_(dv, factors, titles, level, objs) {
     const bts = level === 'bts', long = level === 'master' || level === 'doctorat';
     let n = 0, fig = 0, h2 = 0, h3 = 0, html = '';
     const num = name => COLS.find(c => c.name === name).type === 'num';
-    const part = t => { h3 = 0; html += `<h2>${++h2}. ${esc(t)}</h2>`; };
-    const sub = t => { html += `<h3>${h2}.${++h3}. ${esc(t)}</h3>`; };
+    const part = t => { h3 = 0; html += `<h2 contenteditable="true">${++h2}. ${esc(t)}</h2>`; };
+    const sub = t => { html += `<h3 contenteditable="true">${h2}.${++h3}. ${esc(t)}</h3>`; };
     const sentence = (kind, k, text) => `<p><span class="it" contenteditable="true">${kind} ${k} ${esc(text)}</span></p>`;
     const add = (title, head, rows, text) => { n++; html += `<div class="bl">${sentence('Le tableau', n, text)}<p class="cap"><b>Tableau ${n} : ${esc(title)}</b></p>${table(head, rows)}</div>`; };
     const figure = (title, rows, text) => {
@@ -113,7 +229,7 @@
       c.width = 600; c.height = 44 * rows.length + 12;
       const g = c.getContext('2d'), max = Math.max(...rows.map(r => r[1]));
       g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.font = '15px Arial';
-      rows.forEach((r, i) => { const w = 270 * r[1] / max, y = 10 + 44 * i; g.fillStyle = i % 2 ? '#5b9bd5' : '#1f4e79'; g.fillRect(200, y, w, 28); g.fillStyle = '#111'; g.fillText(String(r[0]).slice(0, 24), 8, y + 19); g.fillText(`${r[1]} (${r[2]} %)`, 206 + w, y + 19); });
+      rows.forEach((r, i) => { const w = 270 * r[1] / max, y = 10 + 44 * i; g.fillStyle = colors().bar; g.globalAlpha = i % 2 ? 0.7 : 1; g.fillRect(200, y, w, 28); g.globalAlpha = 1; g.fillStyle = '#111'; g.fillText(String(r[0]).slice(0, 24), 8, y + 19); g.fillText(`${r[1]} (${r[2]} %)`, 206 + w, y + 19); });
       html += `<div class="bl" data-d="${esc(rows.map(r => r.join(' | ')).join(' ; '))}"><p><img width="600" height="${c.height}" src="${c.toDataURL('image/png')}" alt=""></p><p class="cap"><b>Figure ${++fig} : ${esc(title)}</b></p>${sentence('La figure', fig, text)}</div>`;
     };
     const freq = name => { const x = col(name).filter(v => v !== null); return { total: x.length, rows: levels(name).map(l => { const k = x.filter(v => v === l).length; return [l, k, fr(100 * k / x.length)]; }) }; };
@@ -163,22 +279,55 @@
       return { f, p, weak, name, extra, head: [f, ...D.map(d => `${d} n (%)`)], rows: L.map((l, i) => { const s = t[i].reduce((u, v) => u + v, 0); return [l, ...t[i].map(k => `${k} (${fr(100 * k / s)})`)]; }) };
     };
     const verdict = r => r.weak ? 'comporte des effectifs trop faibles pour conclure.' : `${r.p < .05 ? 'montre une association statistiquement significative' : 'ne montre pas d’association significative'} (${r.name}, p ${r.p < .001 ? '' : '= '}${pv(r.p)}).`;
+    const all = factors, targets = (objs || []).map(o => o.v);
+    factors = factors.filter(f => !targets.includes(f));
     const soc = factors.filter(f => socio.test(plain(f))), others = factors.filter(f => !soc.includes(f));
     const heads = [...new Set(others.map(f => titles[f]))];
     html += `<h1>${esc(val('noriaStudyTheme') || 'Résultats de l’étude')}</h1>`;
     if (level === 'doctorat') { part('Analyse statistique'); html += '<p contenteditable="true">Les variables qualitatives sont décrites par leurs effectifs et pourcentages, les variables quantitatives par la moyenne et l’écart-type. Les associations sont étudiées par le Khi-deux ou le test exact de Fisher, les tests de Mann-Whitney ou de Kruskal-Wallis et la corrélation de Spearman. Le seuil de signification est de 5 %.</p>'; }
-    if (soc.length) { part('Caractéristiques de la population'); profile(soc); }
-    if (heads.length) { part('Résultats descriptifs'); heads.forEach(h => { const l = others.filter(f => titles[f] === h); if (bts) { sub(h); l.forEach(v => { const k = h3; describe(v); h3 = k; html = html.replace(`<h3>${h2}.${k + 1}. ${esc(v)}</h3>`, ''); }); } else l.forEach(describe); }); }
-    part(`Variable dépendante : ${dv}`);
+    if (soc.length) { part('Caractéristiques des participants'); profile(soc); }
+    if (heads.length) { part('Description des variables étudiées'); heads.forEach(h => { const l = others.filter(f => titles[f] === h); if (bts) { sub(h); l.forEach(v => { const k = h3; describe(v); h3 = k; html = html.replace(`<h3 contenteditable="true">${h2}.${k + 1}. ${esc(v)}</h3>`, ''); }); } else l.forEach(describe); }); }
+    const block = (title, factors, links) => {
+    part(title);
     const f = freq(dv);
     if (num(dv)) { const q = stats(dv); add(`Description de ${dv}`, ['Effectif', 'Moyenne ± écart-type'], [[q.n, `${fr(q.m)} ± ${fr(q.sd)}`]], `indique une moyenne de ${fr(q.m)} ± ${fr(q.sd)}.`); }
     else figure(`Répartition selon ${dv}`, f.rows, `montre ${main(f.rows)}.`);
-    const res = factors.map(test).filter(Boolean);
-    if (!res.length) return html;
-    part('Facteurs associés');
+    const res = links ? factors.map(test).filter(Boolean) : [];
+    if (!res.length) return;
+    part(`Facteurs associés à la variable « ${dv} »`);
     const recap = () => add(`Synthèse des associations avec ${dv}`, ['Facteur', 'Test', 'p', 'Conclusion'], res.map(r => [r.f, r.name, r.weak ? '-' : pv(r.p), r.weak ? 'Effectifs insuffisants' : r.p < .05 ? 'Significatif' : 'Non significatif']), `résume les croisements : ${res.filter(r => !r.weak && r.p < .05).map(r => r.f).join(', ') || 'aucun facteur'} ${res.filter(r => !r.weak && r.p < .05).length > 1 ? 'sont associés' : 'est associé'} à ${dv}.`);
     if (bts) recap();
     else { res.forEach(r => { sub(`${r.f} et ${dv}`); add(`${dv} selon ${r.f}`, r.head, r.rows, verdict(r) + (r.extra || '')); }); if (long) { sub('Synthèse'); recap(); } }
+      adjusted(factors);
+    };
+    // Analyse ajustée : seulement si la variable est en deux classes et les effectifs suffisants.
+    const adjusted = factors => {
+      part(`Analyse ajustée des facteurs associés à « ${dv} »`);
+      const no = why => { html += `<p>Cette analyse n’a pas été faite : ${esc(why)} Montrez ce point à votre encadreur.</p>`; };
+      const D = levels(dv);
+      if (num(dv) || D.length !== 2) return no('Noria ne la fait pour l’instant que pour une variable à deux réponses (oui/non).');
+      if (factors.length < 2) return no('il faut au moins deux facteurs.');
+      const event = D.find(d => /^(oui|yes)$/.test(plain(d))) || D[1];
+      const cols = factors.map(col), y0 = col(dv);
+      const keep = DATA.map((_, i) => i).filter(i => y0[i] !== null && cols.every((c, j) => c[i] !== null && (!num(factors[j]) || isFinite(noriaParseNum(c[i])))));
+      const terms = [];
+      factors.forEach((f, j) => {
+        if (num(f)) return terms.push({ f, label: `${f} (pour 1 unité de plus)`, x: i => noriaParseNum(cols[j][i]) });
+        const L = levels(f).filter(l => keep.some(i => cols[j][i] === l));
+        L.slice(1).forEach(l => terms.push({ f, l, ref: L[0], label: `${f} : ${l} (comparé à ${L[0]})`, x: i => cols[j][i] === l ? 1 : 0 }));
+      });
+      const y = keep.map(i => y0[i] === event ? 1 : 0), events = y.reduce((a, b) => a + b, 0), small = Math.min(events, y.length - events);
+      if (!terms.length || small < 10 * terms.length) return no(`trop peu de personnes pour analyser ces facteurs ensemble (${small} dans le plus petit groupe, au moins ${10 * terms.length} recommandées).`);
+      const m = logistic(keep.map(i => [1, ...terms.map(t => t.x(i))]), y);
+      if (!m) return no('les données ne permettent pas un calcul stable (un groupe très petit ou des facteurs redondants).');
+      const out = terms.map((t, k) => { const b = m.b[k + 1], se = m.se[k + 1]; return { ...t, or: Math.exp(b), lo: Math.exp(b - 1.96 * se), hi: Math.exp(b + 1.96 * se), p: chiP((b / se) ** 2, 1) }; });
+      const sig = out.filter(o => o.p < .05);
+      const text = sig.length ? sig.map(o => `en tenant compte des autres facteurs, ${o.l === undefined ? `une valeur plus élevée de « ${o.f} »` : `« ${o.f} : ${o.l} », comparé à « ${o.ref} »,`} était lié à une réponse « ${event} » ${o.or > 1 ? 'plus' : 'moins'} probable`).join(' ; ') : 'aucun facteur ne reste clairement lié au résultat quand on les analyse ensemble';
+      add(`Analyse ajustée de « ${dv} » (réponse étudiée : ${event}, N = ${keep.length})`, ['Facteur', 'OR ajusté', 'IC à 95 %', 'p'], out.map(o => [o.label, fr(o.or, 2), `${fr(o.lo, 2)} - ${fr(o.hi, 2)}`, pv(o.p)]), `montre que ${text}. Il s’agit d’un lien, pas d’une preuve de cause.`);
+      if (keep.length < DATA.length) html += `<p>${DATA.length - keep.length} personne(s) avec une réponse manquante ne sont pas comptées dans cette analyse.</p>`;
+    };
+    if (!objs) block(`Répartition de la variable étudiée : ${dv}`, clean(dv, all, root.__noriaScores), true);
+    else objs.forEach((o, i) => { if (!o.v) { part(`Objectif ${i + 1} : ${heading_(o.text)}`); html += '<p>Non traité : aucune colonne n’a été choisie.</p>'; return; } dv = o.v; const others = objs.filter(x => x.links && x.v !== o.v).map(x => x.v); block(`Objectif ${i + 1} : ${heading_(o.text)}`, clean(o.v, all.filter(f => !others.includes(f)), root.__noriaScores), o.links); });
     return html;
   }
 
@@ -189,7 +338,7 @@
       const tag = el.tagName;
       if (tag === 'DIV') return [...el.children].forEach(walk);
       if (tag === 'TABLE') {
-        out.push(new d.Table({ width: { size: 100, type: d.WidthType.PERCENTAGE }, rows: [...el.querySelectorAll('tr')].map((r, i) => new d.TableRow({ tableHeader: i === 0, cantSplit: true, children: [...r.children].map((c, j) => new d.TableCell({ shading: { fill: i === 0 ? '1F4E79' : i % 2 ? 'FFFFFF' : 'EEF3FA', type: 'clear', color: 'auto' }, borders: { top: line, bottom: line, left: line, right: line }, margins: { top: 60, bottom: 60, left: 100, right: 100 }, children: [new d.Paragraph({ alignment: j ? 'center' : 'left', children: [new d.TextRun({ text: c.textContent, bold: i === 0, color: i === 0 ? 'FFFFFF' : '111111', size: 20 })] })] })) })) }), new d.Paragraph(''));
+        out.push(new d.Table({ width: { size: 100, type: d.WidthType.PERCENTAGE }, rows: [...el.querySelectorAll('tr')].map((r, i) => new d.TableRow({ tableHeader: i === 0, cantSplit: true, children: [...r.children].map((c, j) => new d.TableCell({ shading: { fill: i === 0 ? colors().head.slice(1) : i % 2 ? 'FFFFFF' : 'EEF3FA', type: 'clear', color: 'auto' }, borders: { top: line, bottom: line, left: line, right: line }, margins: { top: 60, bottom: 60, left: 100, right: 100 }, children: [new d.Paragraph({ alignment: j ? 'center' : 'left', children: [new d.TextRun({ text: c.textContent, bold: i === 0, color: i === 0 ? colors().text.slice(1) : '111111', size: 20 })] })] })) })) }), new d.Paragraph(''));
         return;
       }
       const img = el.querySelector('img');
@@ -213,24 +362,81 @@
   box.className = 'card';
   box.innerHTML = '<button class="btn btn-primary" id="plOpen" style="width:100%">Proposer mon plan de résultats — gratuit</button><div id="plPanel"></div>';
   anchor.parentElement.insertBefore(box, anchor);
+  let skipScore = false, skipMeasures = false, preset = null;
+  document.getElementById('fileInput')?.addEventListener('change', () => { skipScore = skipMeasures = false; preset = null; $('plPanel').innerHTML = ''; });
   $('plOpen').onclick = () => {
     if (!DATA.length) return alert('Chargez d’abord vos données.');
-    const c = candidates();
-    if (!c.length) return alert('Aucune variable exploitable comme variable dépendante.');
     const usable = COLS.filter(v => !skip.test(plain(v.name)) && (v.type === 'num' || levels(v.name).length <= 8));
+    const c = usable.filter(v => levels(v.name).length >= 2);
+    if (!c.length) return alert('Aucune variable exploitable comme variable dépendante.');
+    const asks = /connaiss|savoir/.test(plain(val('noriaStudyTheme') + ' ' + val('noriaGeneralObjective') + ' ' + val('noriaSpecificObjectives')));
+    if (asks && !skipScore && root.noriaStartScore && !Object.values(root.__noriaScores || {}).some(m => m.kind === 'connaissances')) {
+      $('plPanel').innerHTML = '<p><b>Voulez-vous d’abord noter les réponses ?</b><br>Votre étude parle de connaissances et aucune note n’existe encore.</p><button class="btn btn-primary" id="plYes">Oui</button> <button class="btn btn-secondary" id="plNo">Non, question par question</button> <button class="btn btn-secondary" id="plIdk">Je ne sais pas</button><p id="plHelp"></p>';
+      $('plYes').onclick = () => { $('plPanel').innerHTML = ''; root.noriaStartScore(); };
+      $('plNo').onclick = () => { skipScore = true; $('plOpen').click(); };
+      $('plIdk').onclick = () => { $('plHelp').textContent = 'Exemple : 3 bonnes réponses sur 5 donnent une note de 3/5. Regardez si votre protocole parle de score ou de niveau de connaissances, ou demandez à votre encadreur.'; };
+      return;
+    }
+    const about = plain(val('noriaStudyTheme') + ' ' + val('noriaGeneralObjective') + ' ' + val('noriaSpecificObjectives'));
+    if (/imc|masse corporelle|lipid|glyc|cholesterol/.test(about) && !skipMeasures && root.noriaStartMeasures && !COLS.some(v => /\(classe\)$/.test(v.name))) {
+      $('plPanel').innerHTML = '<p><b>Préparons d’abord vos mesures ?</b><br>Votre thème parle d’IMC, de lipides ou de glycémie. Aucune n’est encore classée.</p><button class="btn btn-primary" id="plYes">Oui</button> <button class="btn btn-secondary" id="plNo">Non, continuer</button> <button class="btn btn-secondary" id="plIdk">Je ne sais pas</button><p id="plHelp"></p>';
+      $('plYes').onclick = () => { $('plPanel').innerHTML = ''; root.noriaStartMeasures(); };
+      $('plNo').onclick = () => { skipMeasures = true; $('plOpen').click(); };
+      $('plIdk').onclick = () => { $('plHelp').textContent = 'Classer, c’est dire par exemple si chaque personne est en surpoids ou non. Les seuils viennent de votre protocole : demandez à votre encadreur en cas de doute.'; };
+      return;
+    }
     const auto = (root.__statGroups || []).filter(g => g.containerId === 'descContainer');
     const head = v => (auto.find(g => g.keys.includes(v)) || {}).title || (root.noriaSectionOf && noriaSectionOf(v)) || (socio.test(plain(v)) ? 'Caractéristiques de la population' : 'Variables étudiées');
     const words = (val('noriaStudyTheme') + ' ' + val('noriaGeneralObjective') + ' ' + val('noriaSpecificObjectives'));
     const linked = new Set(rank(usable.map(v => ({ name: v.name, type: v.type, levels: levels(v.name).length })), words).filter(v => isFinite(v.first)).map(v => v.name));
+    const linkWords = /facteur|associ|lien|relation|determinant/;
+    const typed = val('noriaSpecificObjectives').split('\n').map(t => t.trim()).filter(Boolean);
+    const lines = preset ? preset.map(p => p.t) : typed.length ? typed : ['Objectif 1', 'Objectif 2', 'Objectif 3'];
     $('plPanel').innerHTML = `<label>Niveau</label><select id="plMode"><option value="bts">BTS — très court</option><option value="licence">Licence — court</option><option value="master">Master — détaillé</option><option value="doctorat">Doctorat — complet</option></select>
       <label>Rédaction</label><select id="plAI"><option value="">Sans IA (gratuit)</option><option value="1">Avec IA (chimis)</option></select>
-      <label>Variable dépendante (à valider)</label><select id="plDv">${c.map(v => `<option value="${esc(v.name)}">${esc(v.name)} — ${esc(v.why)}</option>`).join('')}</select>
+      <label>Variable dépendante (à valider)</label><select id="plDv"><option value="">— Choisissez la variable qui mesure le phénomène étudié —</option>${c.map(v => `<option value="${esc(v.name)}">${esc(v.name)}</option>`).join('')}</select>
+      <button type="button" class="btn btn-secondary" id="plSuggest">Demander une proposition à l’IA (gratuit)</button><div id="plAdvice"></div><details id="plMulti"><summary>Mon étude a plusieurs objectifs</summary><p>Pour chaque objectif, dites ce que Noria doit faire. Si vous ne savez pas, demandez à votre encadreur.</p>${lines.map(t => `<div style="margin-bottom:8px"><b>${esc(t)}</b><select class="plType"><option value="one"${linkWords.test(plain(t)) ? '' : ' selected'}>Présenter un résultat</option><option value="links"${linkWords.test(plain(t)) ? ' selected' : ''}>Chercher les facteurs liés</option></select><select class="plObj" data-t="${esc(t)}"><option value="">Quelle colonne ?</option>${c.map(v => `<option>${esc(v.name)}</option>`).join('')}</select></div>`).join('')}</details>
       <p>Variables et grands titres (modifiables) :</p>${usable.map(v => `<div style="display:flex;gap:6px"><label style="flex:1"><input type="checkbox" class="plVar" value="${esc(v.name)}" style="width:auto"> ${esc(v.name)}</label><input class="plHead" value="${esc(head(v.name))}" style="flex:1"></div>`).join('')}
       <button class="btn btn-secondary" id="plTitles">Proposer les titres avec l’IA (3 chimis)</button> <button class="btn btn-primary" id="plGo">Produire les résultats</button><p id="plMsg"></p><div id="plOut"></div>`;
     const boxes = [...document.querySelectorAll('.plVar')];
+    if (typed.length > 1 || preset) $('plMulti').open = true;
+    // Thème sur l'IMC et aucun objectif saisi : proposer les croisements, à confirmer.
+    const imc = c.find(v => v.name === 'IMC (classe)');
+    const crossed = c.filter(v => /^(Glycémie à jeun \(classe\)|Anomalie lipidique)$/.test(v.name));
+    const lipids = crossed.some(v => v.name === 'Anomalie lipidique') ? [] : c.filter(v => /^(Cholestérol total|LDL|HDL|Triglycérides) \(classe\)$/.test(v.name));
+    const targets = crossed.concat(lipids);
+    if (!typed.length && !preset && imc && targets.length) {
+      $('plMulti').insertAdjacentHTML('beforebegin', `<p><b>Voulez-vous comparer selon l’IMC : ${esc(targets.map(v => v.name).join(', '))} ?</b> <button type="button" class="btn btn-primary" id="plCross">Oui, préparer</button></p>`);
+      $('plCross').onclick = () => { preset = [{ t: 'Décrire l’IMC', v: imc.name, type: 'one' }, ...targets.map(v => ({ t: `${v.name} selon l’IMC`, v: v.name, type: 'links' }))]; $('plOpen').click(); };
+    }
     const tick = () => { const all = ['master', 'doctorat'].includes($('plMode').value) || !linked.size; let k = 0; const max = $('plMode').value === 'bts' ? 5 : 12; boxes.forEach(i => { i.checked = socio.test(plain(i.value)) || (all ? true : linked.has(i.value) && k++ < max); }); };
     $('plMode').onchange = tick;
     tick();
+    if (preset) {
+      document.querySelectorAll('.plObj').forEach((e, k) => { e.value = preset[k].v; document.querySelectorAll('.plType')[k].value = preset[k].type; });
+      boxes.forEach(i => { i.checked = i.value === 'IMC (classe)' || socio.test(plain(i.value)); });
+      $('plMode').onchange = () => {};
+    }
+    $('plDv').onchange = () => { const n = $('plDv').value, m = n ? missingPct(n) : 0; $('plAdvice').textContent = m > 10 ? `⚠️ ${fr(m)} % de valeurs manquantes pour « ${n} ».` : ''; };
+    // Reprend la variable que l'étudiant a déjà validée ailleurs (Méthodologie, bivarié, régression).
+    const chosen = root.NORIA_VD;
+    if (chosen && c.some(v => v.name === chosen)) {
+      $('plDv').value = chosen;
+      $('plDv').onchange();
+      $('plAdvice').textContent = `✅ Variable déjà choisie : ${chosen}. Vous pouvez la changer. ` + $('plAdvice').textContent;
+    } else if (chosen) $('plAdvice').textContent = `⚠️ La variable « ${chosen} » ne peut pas être utilisée dans ce plan (trop de modalités, une seule réponse ou colonne d’identification). Vérifiez-la ou choisissez-en une autre.`;
+    $('plSuggest').onclick = async () => {
+      const out = $('plAdvice');
+      $('plSuggest').disabled = true;
+      out.textContent = '⏳ Analyse en cours…';
+      try {
+        const d = await suggest('biv'), vd = d.variable_dependante;
+        const listed = vd && c.some(v => v.name === vd);
+        out.innerHTML = explain(d) + (listed ? '<br><button type="button" class="btn btn-primary" id="plUse">✅ Utiliser cette variable</button>' : vd ? '<br>⚠️ Cette variable ne peut pas être utilisée telle quelle (trop de modalités ou aucune variation) : regroupez ou vérifiez ses modalités.' : '');
+        if (listed) $('plUse').onclick = () => { $('plDv').value = vd; $('plUse').textContent = 'Variable retenue'; $('plUse').disabled = true; };
+      } catch (e) { out.textContent = e.message; }
+      $('plSuggest').disabled = false;
+    };
     $('plTitles').onclick = async () => {
       const names = boxes.filter(i => i.checked).map(i => i.value);
       if (names.length < 2 || !confirm('Les titres par IA coûtent 3 chimis. Continuer ?')) return;
@@ -247,11 +453,16 @@
     };
     $('plGo').onclick = async () => {
       const level = $('plMode').value, mode = level === 'master' || level === 'doctorat' ? 'detail' : 'court', dv = $('plDv').value, useAI = !!$('plAI').value;
-      const factors = boxes.filter(i => i.checked && i.value !== dv).map(i => i.value);
+      const picks = [...document.querySelectorAll('.plObj')], types = [...document.querySelectorAll('.plType')];
+      const chosenObjs = picks.map((e, k) => ({ text: e.dataset.t, v: e.value, links: types[k].value === 'links' })).filter(o => o.v);
+      const objs = chosenObjs.length ? picks.map((e, k) => ({ text: e.dataset.t, v: e.value, links: types[k].value === 'links' })).filter(o => o.v || typed.includes(o.text)) : null, skipped = objs ? picks.filter(e => !e.value && typed.includes(e.dataset.t)).map(e => e.dataset.t) : [];
+      if (skipped.length && !confirm(`Ces objectifs n’ont pas de colonne et ne seront pas traités : ${skipped.join(' ; ')}. Continuer ?`)) return;
+      if (!objs && !dv) return alert('Choisissez d’abord la variable dépendante.');
+      const factors = boxes.filter(i => i.checked && (objs || i.value !== dv)).map(i => i.value);
       const heads = [...document.querySelectorAll('.plHead')];
       const titles = Object.fromEntries(boxes.map((i, k) => [i.value, heads[k].value.trim() || 'Variables étudiées']));
-      const left = COLS.map(v => v.name).filter(v => v !== dv && !factors.includes(v)).map(v => [v, usable.some(u => u.name === v) ? 'Non cochée' : 'Identifiant, texte libre ou plus de 8 modalités']);
-      $('plOut').innerHTML = `<button class="btn btn-secondary" id="plDl">Télécharger pour Word</button><div id="plDoc" style="overflow-x:auto">${document_(dv, factors, titles, level)}</div>`;
+      const left = COLS.map(v => v.name).filter(v => !(objs ? objs.some(o => o.v === v) : v === dv) && !factors.includes(v)).map(v => [v, usable.some(u => u.name === v) ? 'Non cochée' : 'Identifiant, texte libre ou plus de 8 modalités']);
+      $('plOut').innerHTML = `<button class="btn btn-secondary" id="plDl">Télécharger pour Word</button><div id="plDoc" style="overflow-x:auto">${document_(dv, factors, titles, level, objs)}</div>`;
       const html = () => $('plDoc').innerHTML.replace(/ contenteditable="true"/g, '');
       $('plDl').onclick = async () => {
         $('plDl').disabled = true;
