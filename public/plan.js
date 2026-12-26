@@ -97,9 +97,35 @@
 
   const signed = () => !!(window.auth && window.auth.currentUser);
   const heading = el => { while (el && el.tagName !== 'H2') el = el.previousElementSibling; return el ? el.textContent : ''; };
+  // Convertit l'aperçu en vrai fichier .docx
+  function toDocx(d, rootEl) {
+    const out = [];
+    const walk = el => {
+      const tag = el.tagName;
+      if (tag === 'DIV') return [...el.children].forEach(walk);
+      if (tag === 'TABLE') {
+        out.push(new d.Table({ width: { size: 100, type: d.WidthType.PERCENTAGE }, rows: [...el.querySelectorAll('tr')].map((r, i) => new d.TableRow({ tableHeader: i === 0, children: [...r.children].map(c => new d.TableCell({ children: [new d.Paragraph({ children: [new d.TextRun({ text: c.textContent, bold: i === 0 })] })] })) })) }), new d.Paragraph(''));
+        return;
+      }
+      const img = el.querySelector('img');
+      if (img) {
+        const data = Uint8Array.from(atob(img.getAttribute('src').split(',')[1]), c => c.charCodeAt(0));
+        const h = Number(img.getAttribute('height')) || 300;
+        out.push(new d.Paragraph({ children: [new d.ImageRun({ type: 'png', data, transformation: { width: 500, height: Math.round(h * 500 / 600) } })] }));
+        return;
+      }
+      const heading = tag === 'H1' ? d.HeadingLevel.HEADING_1 : tag === 'H2' ? d.HeadingLevel.HEADING_2 : undefined;
+      out.push(new d.Paragraph({ heading, children: [new d.TextRun({ text: el.textContent, bold: !!el.querySelector('b') })] }));
+    };
+    [...rootEl.children].forEach(walk);
+    return new d.Document({ sections: [{ children: out }] });
+  }
+  if (typeof module !== 'undefined') module.exports.toDocx = toDocx;
+
   const table = (head, rows) => `<table border="1" cellpadding="4" style="border-collapse:collapse;width:100%"><tr>${head.map(h => `<th>${esc(h)}</th>`).join('')}</tr>${rows.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</table>`;
 
-  function document_(dv, factors, titles, short, left) {
+  function document_(dv, factors, titles, level, left) {
+    const short = level === 'bts' || level === 'licence';
     let n = 0, fig = 0, html = '';
     const found = [], note = (f, test, p) => found.push([f, test, pv(p), p < .05 ? 'Association significative' : 'Non significative']);
     const figure = (name, rows) => {
@@ -108,21 +134,24 @@
       const g = c.getContext('2d');
       g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.font = '14px Arial';
       rows.forEach((r, i) => { const w = 300 * r[1] / Math.max(...rows.map(o => o[1])), y = 10 + 40 * i; g.fillStyle = '#2563eb'; g.fillRect(200, y, w, 26); g.fillStyle = '#000'; g.fillText(String(r[0]).slice(0, 25), 5, y + 18); g.fillText(`${r[2]} %`, 206 + w, y + 18); });
-      html += `<p><img width="600" height="${c.height}" src="${c.toDataURL('image/png')}" alt="Figure ${++fig}"></p><p><b>Figure ${fig} : Répartition selon ${esc(name)}</b></p>`;
+      html += `<p><img width="600" height="${c.height}" src="${c.toDataURL('image/png')}" alt="Figure ${++fig}"></p><p><b>Figure ${fig} : Répartition selon ${esc(name)}</b></p><p contenteditable="true">La figure ${fig} illustre la répartition présentée dans le tableau ${n} : la catégorie la plus représentée est « ${esc(rows.slice().sort((a, b) => b[1] - a[1])[0][0])} ».</p>`;
     };
     const num = name => COLS.find(c => c.name === name).type === 'num';
     const add = (title, head, rows, text, more) => {
-      if (more && !short) text += ' ' + more; n++; html += `<div class="bl"><p><b>Tableau ${n} : ${esc(title)}</b></p>${table(head, rows)}<p><i>Interprétation :</i> <span class="it" contenteditable="true">Le tableau ${n} ${esc(text)}</span></p></div>`; };
+      if (more && !short) text += ' ' + more; n++; html += `<div class="bl"><p><i>Interprétation :</i> <span class="it" contenteditable="true">Le tableau ${n} ${esc(text)}</span></p><p><b>Tableau ${n} : ${esc(title)}</b></p>${table(head, rows)}</div>`; };
     const describe = name => {
       if (num(name)) {
         const x = col(name).map(v => noriaParseNum(v)).filter(isFinite), m = x.reduce((a, b) => a + b, 0) / x.length;
         const sd = Math.sqrt(x.reduce((a, b) => a + (b - m) ** 2, 0) / Math.max(1, x.length - 1));
         add(`Description de ${name}`, ['n', 'Moyenne', 'Écart-type', 'Min', 'Max'], [[x.length, fr(m), fr(sd), fr(Math.min(...x)), fr(Math.max(...x))]], `montre une moyenne de ${fr(m)} ± ${fr(sd)} (n = ${x.length}).`);
+        const lo = Math.min(...x), w = (Math.max(...x) - lo) / 5;
+        if (w > 0 && (level !== 'bts' || fig < 3)) figure(name, [0, 1, 2, 3, 4].map(i => { const k = x.filter(v => Math.min(4, Math.floor((v - lo) / w)) === i).length; return [`${fr(lo + i * w)} à ${i < 4 ? '< ' : ''}${fr(lo + (i + 1) * w)}`, k, fr(100 * k / x.length)]; }));
       } else {
         const x = col(name).filter(v => v !== null), rows = levels(name).map(l => { const k = x.filter(v => v === l).length; return [l, k, fr(100 * k / x.length)]; });
+        const total = [['Total', x.length, '100,0']];
         const top = rows.slice().sort((a, b) => b[1] - a[1])[0];
-        add(`Répartition selon ${name}`, ['Modalité', 'n', '%'], rows, `montre que « ${top[0]} » est la modalité la plus fréquente (${top[2]} %, n = ${x.length}).`, `La répartition détaillée est la suivante : ${rows.map(r => `${r[0]} : ${r[1]} (${r[2]} %)`).join(' ; ')}.`);
-        if (rows.length >= 2 && rows.length <= 8 && (!short || fig < 3)) figure(name, rows);
+        add(`Répartition selon ${name}`, ['Modalité', 'n', '%'], rows.concat(total), `montre que « ${top[0]} » est la modalité la plus fréquente (${top[2]} %, n = ${x.length}).`, `La répartition détaillée est la suivante : ${rows.map(r => `${r[0]} : ${r[1]} (${r[2]} %)`).join(' ; ')}.`);
+        if (rows.length >= 2 && rows.length <= 8 && (level !== 'bts' || fig < 3)) figure(name, rows);
       }
     };
     const cross = f => {
@@ -162,6 +191,7 @@
     };
     html += `<h1>${esc(val('noriaStudyTheme') || 'Résultats de l’étude')}</h1><p>Effectif : ${DATA.length}</p>`;
     const section = (title, names, fn) => { if (!names.length) return; html += `<h2>${esc(title)}</h2>`; names.forEach(x => { const msg = fn(x); if (msg) html += msg; }); };
+    if (level === 'doctorat') html += '<h2>Analyse statistique</h2><p contenteditable="true">Les variables qualitatives sont décrites par leurs effectifs et pourcentages, les variables quantitatives par la moyenne et l’écart-type. Les associations sont étudiées par le test du Khi-deux ou le test exact de Fisher, les tests de Mann-Whitney ou de Kruskal-Wallis et la corrélation de Spearman, selon les variables. Le seuil de signification est de 5 %. Les OR présentés sont bruts, avec leur intervalle de confiance à 95 %.</p>';
     const soc = f => socio.test(plain(f));
     const heads = [...new Set(factors.map(f => titles[f]))].sort((x, y) => factors.some(f => titles[f] === y && soc(f)) - factors.some(f => titles[f] === x && soc(f)));
     heads.forEach(h => section(h, factors.filter(f => titles[f] === h), describe));
@@ -187,13 +217,13 @@
     const head = v => (auto.find(g => g.keys.includes(v)) || {}).title || (root.noriaSectionOf && noriaSectionOf(v)) || (socio.test(plain(v)) ? 'Caractéristiques de la population' : 'Variables étudiées');
     const words = (val('noriaStudyTheme') + ' ' + val('noriaGeneralObjective') + ' ' + val('noriaSpecificObjectives'));
     const linked = new Set(rank(usable.map(v => ({ name: v.name, type: v.type, levels: levels(v.name).length })), words).filter(v => isFinite(v.first)).map(v => v.name));
-    $('plPanel').innerHTML = `<label>Version</label><select id="plMode"><option value="court">Courte</option><option value="detail">Détaillée</option></select>
+    $('plPanel').innerHTML = `<label>Niveau</label><select id="plMode"><option value="bts">BTS — très court</option><option value="licence">Licence — court</option><option value="master">Master — détaillé</option><option value="doctorat">Doctorat — complet</option></select>
       <label>Rédaction</label><select id="plAI"><option value="">Sans IA (gratuit)</option><option value="1">Avec IA (chimis)</option></select>
       <label>Variable dépendante (à valider)</label><select id="plDv">${c.map(v => `<option value="${esc(v.name)}">${esc(v.name)} — ${esc(v.why)}</option>`).join('')}</select>
       <p>Variables et grands titres (modifiables) :</p>${usable.map(v => `<div style="display:flex;gap:6px"><label style="flex:1"><input type="checkbox" class="plVar" value="${esc(v.name)}" style="width:auto"> ${esc(v.name)}</label><input class="plHead" value="${esc(head(v.name))}" style="flex:1"></div>`).join('')}
       <button class="btn btn-secondary" id="plTitles">Proposer les titres avec l’IA (3 chimis)</button> <button class="btn btn-primary" id="plGo">Produire les résultats</button><p id="plMsg"></p><div id="plOut"></div>`;
     const boxes = [...document.querySelectorAll('.plVar')];
-    const tick = () => { const all = $('plMode').value === 'detail' || !linked.size; boxes.forEach(i => { i.checked = all || linked.has(i.value) || socio.test(plain(i.value)); }); };
+    const tick = () => { const all = ['master', 'doctorat'].includes($('plMode').value) || !linked.size; boxes.forEach(i => { i.checked = all || linked.has(i.value) || socio.test(plain(i.value)); }); };
     $('plMode').onchange = tick;
     tick();
     $('plTitles').onclick = async () => {
@@ -211,24 +241,25 @@
       $('plTitles').disabled = false;
     };
     $('plGo').onclick = async () => {
-      const mode = $('plMode').value, dv = $('plDv').value, useAI = !!$('plAI').value;
+      const level = $('plMode').value, mode = level === 'master' || level === 'doctorat' ? 'detail' : 'court', dv = $('plDv').value, useAI = !!$('plAI').value;
       const factors = boxes.filter(i => i.checked && i.value !== dv).map(i => i.value);
       const heads = [...document.querySelectorAll('.plHead')];
       const titles = Object.fromEntries(boxes.map((i, k) => [i.value, heads[k].value.trim() || 'Variables étudiées']));
       const left = COLS.map(v => v.name).filter(v => v !== dv && !factors.includes(v)).map(v => [v, usable.some(u => u.name === v) ? 'Non cochée' : 'Identifiant, texte libre ou plus de 8 modalités']);
-      $('plOut').innerHTML = `<button class="btn btn-secondary" id="plDl">Télécharger pour Word</button><div id="plDoc" style="overflow-x:auto">${document_(dv, factors, titles, mode === 'court', left)}</div>`;
+      $('plOut').innerHTML = `<button class="btn btn-secondary" id="plDl">Télécharger pour Word</button><div id="plDoc" style="overflow-x:auto">${document_(dv, factors, titles, level, left)}</div>`;
       const html = () => $('plDoc').innerHTML.replace(/ contenteditable="true"/g, '');
-      $('plDl').onclick = () => {
-        const imgs = [];
-        const body = html().replace(/data:image\/png;base64,([^"]+)/g, (_, d) => `file:///C:/fig${imgs.push(d)}.png`);
-        const part = (type, loc, enc, data) => `--NORIA\r\nContent-Location: ${loc}\r\nContent-Type: ${type}\r\nContent-Transfer-Encoding: ${enc}\r\n\r\n${data}\r\n`;
-        const mht = 'MIME-Version: 1.0\r\nContent-Type: multipart/related; boundary="NORIA"\r\n\r\n' +
-          part('text/html; charset="utf-8"', 'file:///C:/doc.htm', '8bit', `<html><head><meta charset="utf-8"></head><body>${body.replace(/></g, '>\r\n<')}</body></html>`) +
-          imgs.map((d, i) => part('image/png', `file:///C:/fig${i + 1}.png`, 'base64', d.match(/.{1,76}/g).join('\r\n'))).join('') + '--NORIA--';
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(new Blob([mht], { type: 'application/msword' }));
-        a.download = 'resultats.doc';
-        a.click();
+      $('plDl').onclick = async () => {
+        $('plDl').disabled = true;
+        try {
+          if (window.noriaLoadExportLibs) await window.noriaLoadExportLibs();
+          const d = getDocxLib();
+          if (!d) throw new Error('bibliothèque Word non chargée, vérifiez la connexion');
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(await d.Packer.toBlob(toDocx(d, $('plDoc'))));
+          a.download = 'resultats.docx';
+          a.click();
+        } catch (e) { $('plMsg').textContent = 'Export Word impossible : ' + e.message; }
+        $('plDl').disabled = false;
       };
       if (!useAI) return;
       if (!signed()) { $('plMsg').textContent = 'Connectez-vous pour utiliser l’IA.'; return; }
@@ -243,8 +274,8 @@
         const token = await window.auth.currentUser.getIdToken();
         for (let k = 0; k < blocks.length; k += size) {
           $('plMsg').textContent = `Rédaction de la partie ${k / size + 1} sur ${calls}…`;
-          const items = blocks.slice(k, k + size).map((el, i) => ({ id: k + i, text: 'Grand titre : ' + heading(el) + '\n' + el.querySelector('p').textContent + '\n' + [...el.querySelectorAll('tr')].map(r => [...r.cells].map(x => x.textContent).join(' | ')).join('\n') + '\n' + el.querySelector('.it').textContent }));
-          const res = await fetch('/.netlify/functions/writeResults', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify({ mode, theme: val('noriaStudyTheme'), items }) });
+          const items = blocks.slice(k, k + size).map((el, i) => ({ id: k + i, text: 'Grand titre : ' + heading(el) + '\n' + el.querySelector('b').textContent + '\n' + [...el.querySelectorAll('tr')].map(r => [...r.cells].map(x => x.textContent).join(' | ')).join('\n') + '\n' + el.querySelector('.it').textContent }));
+          const res = await fetch('/.netlify/functions/writeResults', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify({ mode, level, theme: val('noriaStudyTheme'), items }) });
           if (!res.ok) { error = (await res.json().catch(() => ({}))).error || `Erreur serveur ${res.status}`; continue; }
           (await res.json()).items.forEach(x => { blocks[x.id].querySelector('.it').textContent += ' ' + x.text; done++; });
         }
