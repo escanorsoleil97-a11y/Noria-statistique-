@@ -231,6 +231,29 @@
     if ($('plRefs') || !$('plGo')) return;
     const known = (root._discReferences && root._discReferences.length ? root._discReferences : extractRefs(root.__noriaDocText));
     $('plGo').insertAdjacentHTML('beforebegin', `<style>@keyframes plIn{0%{transform:translateX(-8px);opacity:0}100%{transform:none;opacity:1}}@media (prefers-reduced-motion:reduce){#plRefMsg{animation:none!important}}</style><div style="margin:12px 0"><p id="plRefMsg" role="status" style="padding:10px;border-radius:8px;font-weight:600;animation:plIn .5s ease-out 1"></p><label for="plRefs">Vos références (une par ligne). Vérifiez-les : elles seront citées telles quelles.</label><textarea id="plRefs" rows="4" style="width:100%">${esc(known.join('\n'))}</textarea></div>`);
+    const sheets = Object.values(root.__noriaScores || {}).length || !root.noriaScoreSheet ? [] : root.noriaScoreSheet();
+    const card = s => {
+      const box = document.createElement('div');
+      box.style.cssText = 'border:1px solid #93c5fd;border-radius:8px;padding:10px;margin:12px 0';
+      box.innerHTML = `<b>Score possible : ${esc(s.type)}</b><p>Questions : ${esc(s.cols.join(' ; '))}</p><p>Barème proposé : ${esc(s.scale)}. Notez à l’envers les questions négatives.</p><p></p><label>Seuil « bon » (score égal ou supérieur), selon votre protocole. Vide : pas de classes. <input type="text" inputmode="decimal" placeholder="ex. 70%" value="${esc(s.cut || '')}" style="width:90px"></label>${s.faults.length ? `<p>Fautes probables : ${esc(s.faults.map(f => f.text).join(', '))}</p>` : ''}<button type="button">Préparer ce score</button>`;
+      box.querySelector('button').onclick = () => { root.__noriaCut = box.querySelector('input').value; root.noriaPrepareScore(s.cols, /^connaissances/.test(s.type) ? 'connaissances' : s.type, s.nom, s.inv, s.key); };
+      $('plGo').before(box);
+    };
+    sheets.forEach(card);
+    if (root.noriaQuestions && !Object.values(root.__noriaScores || {}).length) {
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = 'Aide de l’IA pour le score (gratuit)';
+      $('plGo').before(b);
+      b.onclick = async () => {
+        b.disabled = true; b.textContent = 'Analyse en cours…';
+        try {
+          const res = await fetch('/.netlify/functions/scoreSheet', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await window.auth.currentUser.getIdToken() }, body: JSON.stringify({ theme: val('noriaStudyTheme'), objectives: val('noriaSpecificObjectives'), variables: root.noriaQuestions() }) });
+          const d = await res.json().catch(() => ({}));
+          if (!res.ok || !d.scores) throw new Error(d.error || `erreur ${res.status}`);
+          d.scores.forEach(x => card({ type: x.type, nom: x.nom, cols: x.questions, inv: x.negatives, key: x.corrige, cut: x.seuil ? `${x.seuil}%` : '', faults: [], scale: `${x.raison} Barème à confirmer.${Object.keys(x.corrige || {}).length ? ' Corrigé proposé par l’IA : vérifiez chaque question.' : ''}${x.seuil ? ' Seuil proposé par l’IA, à confirmer avec votre protocole.' : ''}` }));
+          b.textContent = d.scores.length ? 'Propositions de l’IA affichées : à vérifier' : 'L’IA ne propose aucun score';
+        } catch (e) { b.disabled = false; b.textContent = `IA indisponible (${e.message}). Réessayer`; }
+      };
+    }
     const show = () => { const n = refList().length, m = $('plRefMsg'); m.textContent = n ? `${n} référence(s) prête(s).` : 'Aucune référence : la discussion sera rédigée sans citations. Collez-les ci-dessous ou continuez sans.'; m.style.background = n ? '#dcfce7' : '#fee2e2'; m.style.color = n ? '#166534' : '#991b1b';
       const bad = refList().filter(r => !/\((19|20)\d\d[a-z]?\)|\(s\. ?d\.\)/.test(r) || /^\(/.test(r));
       if (bad.length) { m.textContent += ` À compléter (auteur ou année) : ${bad.map(r => r.slice(0, 40)).join(' ; ')}`; m.style.background = '#fee2e2'; m.style.color = '#991b1b'; } };

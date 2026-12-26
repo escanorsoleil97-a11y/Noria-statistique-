@@ -1,6 +1,6 @@
 // Créer un score de connaissances ou classer des mesures. Calcul local, sans IA.
 (function (root) {
-  const norm = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+  const norm = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/’/g, "'").replace(/\s+/g, ' ').trim().toLowerCase();
   const empty = v => ['', 'na', 'n/a', '#n/a', 'nan', 'null', 'undefined'].includes(norm(v));
   const parts = v => String(v).split(/[;|,\n]/).map(norm).filter(Boolean);
   const num = v => { const t = String(v ?? '').replace(/\s/g, '').replace(',', '.'); return /^\d+(\.\d+)?$/.test(t) ? +t : NaN; };
@@ -70,7 +70,20 @@
     i < 0 ? COLS.push(col) : COLS[i] = col;
     initDataUI(); return true;
   }
-  const remember = (S, kind, level) => (root.__noriaScores = root.__noriaScores || {})[S.name] = { kind, score: S.name, level, cols: S.q.slice() };
+  const remember = (S, kind, level) => {
+    const cut = root.__noriaCut;
+    let limit = NaN;
+    if (cut !== undefined && cut !== '') {
+      const pct = /^\s*(\d+(?:[.,]\d+)?)\s*%\s*$/.exec(cut), pts = Object.values(S.p || {}), lo = kind === 'grille' ? Math.min(...pts) : 0, hi = kind === 'grille' ? Math.max(...pts) : 1;
+      limit = pct ? S.q.length * (lo + parseFloat(pct[1].replace(',', '.')) / 100 * (hi - lo)) : Number(String(cut).replace(',', '.'));
+    }
+    if (!isNaN(limit)) {
+      const name = `Bon ${S.name}`;
+      if (add(name, DATA.map(r => r[S.name] === '' || r[S.name] == null ? '' : +r[S.name] >= limit - 1e-9 ? 'oui' : 'non'))) level = name;
+      root.__noriaCut = '';
+    }
+    return (root.__noriaScores = root.__noriaScores || {})[S.name] = { kind, score: S.name, level, cols: S.q.slice() };
+  };
   let fromPlan = false;
   root.noriaStartScore = () => { fromPlan = true; showTab('method'); choose({ q: [], a: {} }); card.scrollIntoView(); };
   root.noriaStartMeasures = () => { fromPlan = true; showTab('method'); measures(); card.scrollIntoView(); };
@@ -131,19 +144,49 @@
       }, back);
   }
 
+  const dist = (a, b) => { const d = [...Array(b.length + 1).keys()]; for (let i = 1; i <= a.length; i++) { let prev = d[0]; d[0] = i; for (let j = 1; j <= b.length; j++) { const t = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = t; } } return d[b.length]; };
+  // Fautes probables : réponse rare, à une ou deux lettres d'une réponse fréquente.
+  const typos = cols => {
+    const count = new Map(), label = new Map();
+    cols.forEach(c => DATA.forEach(r => { if (empty(r[c])) return; const k = norm(r[c]); count.set(k, (count.get(k) || 0) + 1); label.set(k, label.get(k) || String(r[c]).trim()); }));
+    return [...count].flatMap(([k, n]) => { const best = [...count].filter(([o, m]) => o !== k && m >= 5 * n && k.length >= 8 && dist(k, o) <= 2)[0]; return best ? [{ k, to: best[0], text: label.get(k), toText: label.get(best[0]) }] : []; });
+  };
+  const SCALES = [
+    { type: 'connaissances possibles, à vérifier', re: /^(vrai|faux|ne sait pas|je ne sais pas)$/, scale: 'Bonne réponse 1, sinon 0 (corrigé à fournir par vous)' },
+    { type: 'attitudes (avis, sans bonne réponse)', re: /d.?acc/, scale: 'Tout à fait d’accord 4, D’accord 3, Ni l’un ni l’autre 2, Pas d’accord 1, Pas du tout d’accord 0' },
+    { type: 'pratiques (fréquence des gestes)', re: /^(toujours|souvent|parfois|rarement|jamais)$/, scale: 'Toujours en haut, Jamais à 0' }
+  ];
+  function sheet() {
+    return SCALES.map(s => {
+      const cols = usable().filter(c => { const v = DATA.filter(r => !empty(r[c])).map(r => norm(r[c])); return v.length && v.filter(x => s.re.test(x)).length >= .9 * v.length; });
+      return cols.length > 1 ? { ...s, cols, faults: typos(cols) } : null;
+    }).filter(Boolean);
+  }
+  root.noriaScoreSheet = () => sheet();
+  root.noriaPrepareScore = (cols, type, name, inv, key) => {
+    fromPlan = true; showTab('method');
+    if (type === 'connaissances') choose({ q: cols, a: Object.fromEntries(Object.entries(key || {}).map(([c, v]) => [c, { good: [v], multi: false, group: '' }])) }); else grid({ q: cols, a: {}, p: {}, inv: inv || [], name: name || 'Score' });
+    card.scrollIntoView();
+  };
+  root.noriaQuestions = () => usable().map(n => ({ n, o: options(n).slice(0, 7) })).filter(v => v.o.length > 1 && v.o.length < 7).slice(0, 100);
+
   // ---------- attitudes et pratiques ----------
   function grid(S) {
     step('Quelles questions se notent ensemble ?', `<p>Choisissez des questions avec les mêmes réponses possibles.</p><div id="sc_q">${boxes(usable(), S.q)}</div><label>Nom du score</label><input id="sc_name" value="${h(S.name || 'Score pratiques')}">`,
       () => { S.q = checked('#sc_q'); S.name = $('sc_name').value.trim(); S.q.length && S.name ? points(S) : say('Cochez au moins une question et donnez un nom.'); }, home);
   }
   function points(S) {
-    const opts = [...new Map(S.q.flatMap(c => options(c)).map(o => [norm(o), o])).values()];
-    if (opts.length > 7) return step('Réponses trop différentes', '<p>Choisissez des questions qui ont les mêmes réponses.</p>', null, () => grid(S));
+    const found = typos(S.q);
+    if (found.length && !S.merge) return step('Fautes de saisie probables', `<p>Cochez pour compter la première réponse comme la seconde. Vos données ne changent pas.</p>${found.map(f => `<label style="display:block"><input type="checkbox" data-t="${h(f.k)}" checked> « ${h(f.text)} » = « ${h(f.toText)} »</label>`).join('')}`,
+      () => { const ok = all('[data-t]').filter(e => e.checked).map(e => e.dataset.t); S.merge = found.filter(f => ok.includes(f.k)); points(S); }, () => grid(S));
+    const merged = new Set((S.merge || []).map(f => f.k));
+    const opts = [...new Map(S.q.flatMap(c => options(c)).map(o => [norm(o), o])).values()].filter(o => !merged.has(norm(o)));
+    if (opts.length > 7) return step('Réponses trop différentes', `<p>Décochez la question dont les réponses ne ressemblent pas aux autres :</p>${S.q.map(c => `<p><b>${h(c)}</b> : ${h(options(c).slice(0, 6).join(', '))}</p>`).join('')}`, null, () => grid(S));
     step('Combien de points vaut chaque réponse ?', `<p>Exemple : Toujours 2, Parfois 1, Jamais 0. Suivez votre protocole.</p>${opts.map(o => `<label>${h(o)}</label><input type="number" data-p="${h(norm(o))}" value="${S.p[norm(o)] ?? ''}">`).join('')}
       <p>Cochez les questions où « Toujours » (ou l’accord) est une mauvaise chose :</p><div id="sc_inv">${boxes(S.q, S.inv)}</div>`,
       () => {
         if (all('[data-p]').some(e => e.value === '')) return say('Donnez des points à chaque réponse. Si vous ne savez pas, consultez votre protocole ou votre encadreur.');
-        S.p = Object.fromEntries(all('[data-p]').map(e => [e.dataset.p, +e.value])); S.inv = checked('#sc_inv');
+        S.p = Object.fromEntries(all('[data-p]').map(e => [e.dataset.p, +e.value])); S.inv = checked('#sc_inv'); (S.merge || []).forEach(f => { S.p[f.k] = S.p[f.to]; });
         preview(S.name, DATA.map(r => gridScore(S.q, r, S.p, S.inv)), () => remember(S, 'grille', ''), () => points(S), `Méthodologie : points par réponse : ${opts.map(o => `${o} = ${S.p[norm(o)]}`).join(', ')}.${S.inv.length ? ' Questions inversées : ' + S.inv.join(', ') + '.' : ''} Une réponse manquante empêchait le calcul de la note.`);
       }, () => grid(S));
   }
