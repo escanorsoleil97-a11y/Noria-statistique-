@@ -216,6 +216,45 @@
   const TD = 'border:1px solid #c7d2e5;padding:5px 8px;color:#111;';
   const table = (head, rows) => `<table style="border-collapse:collapse;width:100%"><tr>${head.map(h => `<th style="${TD}background:${colors().head};color:${colors().text}">${esc(h)}</th>`).join('')}</tr>${rows.map((r, i) => `<tr>${r.map((c, j) => `<td style="${TD}background:${i % 2 ? '#eef3fa' : '#fff'};text-align:${j ? 'center' : 'left'}">${esc(c)}</td>`).join('')}</tr>`).join('')}</table>`;
 
+  // ---------- références, discussion et conclusion ----------
+  const extractRefs = text => {
+    const lines = String(text || '').split('\n').map(l => l.trim());
+    let start = -1;
+    lines.forEach((l, i) => { if (/^([\divx]+[.)]?\s*)?(r[ée]f[ée]rences?( bibliographiques?)?|bibliographie)\s*:?$/i.test(l)) start = i; });
+    if (start < 0) return [];
+    const out = [];
+    for (const l of lines.slice(start + 1)) { if (/^([\divx]+[.)]?\s*)?annexes?\b/i.test(l)) break; if (l.length > 25) out.push(l); }
+    return out.slice(0, 60);
+  };
+  const refList = () => (($('plRefs') || {}).value || '').split('\n').map(l => l.trim()).filter(Boolean);
+  function refsUI() {
+    if ($('plRefs') || !$('plGo')) return;
+    const known = (root._discReferences && root._discReferences.length ? root._discReferences : extractRefs(root.__noriaDocText));
+    $('plGo').insertAdjacentHTML('beforebegin', `<style>@keyframes plIn{0%{transform:translateX(-8px);opacity:0}100%{transform:none;opacity:1}}@media (prefers-reduced-motion:reduce){#plRefMsg{animation:none!important}}</style><div style="margin:12px 0"><p id="plRefMsg" role="status" style="padding:10px;border-radius:8px;font-weight:600;animation:plIn .5s ease-out 1"></p><label for="plRefs">Vos références (une par ligne). Vérifiez-les : elles seront citées telles quelles.</label><textarea id="plRefs" rows="4" style="width:100%">${esc(known.join('\n'))}</textarea></div>`);
+    const show = () => { const n = refList().length, m = $('plRefMsg'); m.textContent = n ? `${n} référence(s) prête(s).` : 'Aucune référence : la discussion sera rédigée sans citations. Collez-les ci-dessous ou continuez sans.'; m.style.background = n ? '#dcfce7' : '#fee2e2'; m.style.color = n ? '#166534' : '#991b1b'; };
+    $('plRefs').oninput = show; show();
+  }
+  const clean_ = t => String(t).replace(/\*\*|__|`/g, '');
+  const toHtml = t => clean_(t).split('\n').map(l => l.trim()).filter(Boolean).map(l => /^#+\s/.test(l) ? `<h3>${esc(l.replace(/^#+\s*/, ''))}</h3>` : `<p>${esc(l)}</p>`).join('');
+  async function writeSections(token, level, refs) {
+    const doc = $('plDoc'), blocks = [...doc.querySelectorAll('.bl')];
+    const textOf = b => [b.querySelector('.cap'), ...b.querySelectorAll('tr'), b.querySelector('.it')].filter(Boolean).map(e => e.tagName === 'TR' ? [...e.cells].map(c => c.textContent).join(' | ') : e.textContent).join('\n');
+    const results = [...blocks.filter(b => /Synthèse|ajustée/.test(b.textContent)), ...blocks.filter(b => !/Synthèse|ajustée/.test(b.textContent))].map(textOf).join('\n\n');
+    const theme = val('noriaStudyTheme'), profile = 'master';
+    const ask = async body => {
+      const res = await fetch('/.netlify/functions/generateAcademicText', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify(body) });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok || d.error || !d.text) throw new Error(d.message || d.error || `Erreur serveur ${res.status}`);
+      return d.text;
+    };
+    const discussion = await ask({ textType: 'discussion', theme, objectif: val('noriaGeneralObjective'), results: results.slice(0, 6000), paras: 4, wMin: 300, wMax: 500, profile, structureLabel: 'Rappel des résultats clés, comparaison avec la littérature, limites, implications', hasRefs: refs.length > 0, refStyle: 'apa', references: refs });
+    doc.insertAdjacentHTML('beforeend', `<h2>Discussion</h2>${toHtml(discussion)}`);
+    const conclusion = await ask({ textType: 'conclusion', theme, results: results.slice(0, 4000), discussionText: clean_(discussion).slice(0, 1200), paras: 3, wMin: 200, wMax: 300, recoCount: 5, recoTarget: 'auto', profile, structureLabel: 'Synthèse, réponse à la problématique, recommandations numérotées, perspectives' });
+    doc.insertAdjacentHTML('beforeend', `<h2>Conclusion et recommandations</h2>${toHtml(conclusion)}`);
+    if (refs.length) doc.insertAdjacentHTML('beforeend', `<h2>Références bibliographiques</h2>${refs.map(r => `<p>${esc(r)}</p>`).join('')}`);
+  }
+  root.__plExtractRefs = extractRefs;
+
   function document_(dv, factors, titles, level, objs) {
     const bts = level === 'bts', long = level === 'master' || level === 'doctorat';
     let n = 0, fig = 0, h2 = 0, h3 = 0, html = '';
@@ -277,12 +316,12 @@
       if (weak && L.length === 2 && D.length === 2) { p = fisher(t); weak = false; name = 'Fisher'; }
       const head = [f, ...D.map(d => `${d} n (%)`)];
       const rows = L.map((l, i) => { const s = t[i].reduce((u, v) => u + v, 0); return [l, ...t[i].map(k => `${k} (${fr(100 * k / s)})`)]; });
-      let ors = '';
+      let ors = [];
       if (D.length === 2) {
         const e = D.indexOf(D.find(d => /^(oui|yes)$/.test(plain(d))) || D[1]);
         const cells = L.map((l, i) => { if (!i) return 'Réf.'; const o = oddsRatio([[t[i][e], t[i][1 - e]], [t[0][e], t[0][1 - e]]]); return `${fr(o.or, 2)} [${fr(o.lo, 2)} - ${fr(o.hi, 2)}]${o.fix ? ' *' : ''}`; });
         head.push('OR brut [IC 95 %]'); rows.forEach((r, i) => r.push(cells[i]));
-        ors = L.slice(1).map((l, i) => `${l} / ${L[0]} : ${cells[i + 1]}`).join(' ; ');
+        ors = L.slice(1).map((l, i) => { const c = cells[i + 1], k = c.indexOf(' ['); return [`${l} / ${L[0]}`, c.slice(0, k), c.slice(k + 1)]; });
         extra = ` L’OR brut porte sur la réponse « ${D[e]} », avec « ${L[0]} » comme référence.${cells.some(c => c.endsWith('*')) ? ' * : case nulle corrigée (0,5).' : ''}`;
       }
       return { f, p, weak, name, extra, ors, head, rows };
@@ -304,8 +343,11 @@
     const res = links ? factors.map(test).filter(Boolean) : [];
     if (!res.length) return;
     part(`Facteurs associés à la variable « ${dv} »`);
-    const hasOR = res.some(r => r.ors), ref = D => hasOR ? ` L’OR brut porte sur la réponse « ${D} ».${res.some(r => (r.ors || '').includes('*')) ? ' * : case nulle corrigée (0,5).' : ''}` : '';
-    const recap = () => add(`Synthèse des associations avec ${dv}`, ['Facteur', 'Test', 'p', 'Conclusion', ...(hasOR ? ['OR brut [IC 95 %]'] : [])], res.map(r => [r.f, r.name, r.weak ? '-' : pv(r.p), r.weak ? 'Effectifs insuffisants' : r.p < .05 ? 'Significatif' : 'Non significatif', ...(hasOR ? [r.ors || '-'] : [])]), `résume les croisements : ${res.filter(r => !r.weak && r.p < .05).map(r => r.f).join(', ') || 'aucun facteur'} ${res.filter(r => !r.weak && r.p < .05).length > 1 ? 'sont associés' : 'est associé'} à ${dv}.${ref(levels(dv).find(d => /^(oui|yes)$/.test(plain(d))) || levels(dv)[1])}`);
+    const hasOR = res.some(r => r.ors && r.ors.length), ref = D => hasOR ? ` L’OR brut porte sur la réponse « ${D} ».${res.some(r => (r.ors || []).some(o => o.join(' ').includes('*'))) ? ' * : case nulle corrigée (0,5).' : ''}` : '';
+    const verdict_ = r => r.weak ? 'Effectifs insuffisants' : r.p < .05 ? 'Significatif' : 'Non significatif';
+    const recap = () => add(`Synthèse des associations avec ${dv}`, hasOR ? ['Facteur', 'Comparaison', 'OR brut', 'IC 95 %', 'p', 'Conclusion'] : ['Facteur', 'Test', 'p', 'Conclusion'], hasOR
+      ? res.flatMap(r => (r.ors && r.ors.length ? r.ors : [['-', '-', '-']]).map((o, i) => [i ? '' : r.f, ...o, i ? '' : r.weak ? '-' : pv(r.p), i ? '' : verdict_(r)]))
+      : res.map(r => [r.f, r.name, r.weak ? '-' : pv(r.p), verdict_(r)]), `résume les croisements : ${res.filter(r => !r.weak && r.p < .05).map(r => r.f).join(', ') || 'aucun facteur'} ${res.filter(r => !r.weak && r.p < .05).length > 1 ? 'sont associés' : 'est associé'} à ${dv}.${ref(levels(dv).find(d => /^(oui|yes)$/.test(plain(d))) || levels(dv)[1])}`);
     if (bts) recap();
     else { res.forEach(r => { sub(`${r.f} et ${dv}`); add(`${dv} selon ${r.f}`, r.head, r.rows, verdict(r) + (r.extra || '')); }); if (long) { sub('Synthèse'); recap(); } }
       adjusted(factors);
@@ -461,11 +503,12 @@
       } catch (e) { $('plMsg').textContent = e.message; }
       $('plTitles').disabled = false;
     };
+    refsUI();
     $('plGo').onclick = async () => {
       const level = $('plMode').value, mode = level === 'master' || level === 'doctorat' ? 'detail' : 'court', dv = $('plDv').value, useAI = !!$('plAI').value;
       const picks = [...document.querySelectorAll('.plObj')], types = [...document.querySelectorAll('.plType')];
       const chosenObjs = picks.map((e, k) => ({ text: e.dataset.t, v: e.value, links: types[k].value === 'links' })).filter(o => o.v);
-      const objs = chosenObjs.length ? picks.map((e, k) => ({ text: e.dataset.t, v: e.value, links: types[k].value === 'links' })).filter(o => o.v || typed.includes(o.text)) : null, skipped = objs ? picks.filter(e => !e.value && typed.includes(e.dataset.t)).map(e => e.dataset.t) : [];
+      const objs = chosenObjs.length ? picks.map((e, k) => ({ text: e.dataset.t, v: e.value, links: types[k].value === 'links' })).filter(o => o.v || typed.includes(o.text)) : null, skipped = objs ? picks.filter((e, k) => !e.value && (typed.includes(e.dataset.t) || types[k].value === 'links')).map(e => e.dataset.t) : [];
       if (skipped.length && !confirm(`Ces objectifs n’ont pas de colonne et ne seront pas traités : ${skipped.join(' ; ')}. Continuer ?`)) return;
       if (!objs && !dv) return alert('Choisissez d’abord la variable dépendante.');
       const factors = boxes.filter(i => i.checked && (objs || i.value !== dv)).map(i => i.value);
@@ -494,7 +537,7 @@
       const parts = Math.min(mode === 'detail' ? 6 : 5, blocks.length), rate = mode === 'detail' ? 2 : 1, size = Math.ceil(blocks.length / parts);
       const calls = Math.ceil(blocks.length / size);
       if (size > 12) { $('plMsg').textContent = 'Trop de tableaux pour l’IA : décochez des variables.'; return; }
-      if (!confirm(`La rédaction IA coûte ${calls * rate} chimis. Continuer ?`)) return;
+      if (!confirm(`La rédaction IA des résultats coûte ${calls * rate} chimis. La discussion et la conclusion seront débitées en plus par le serveur (et peuvent exiger un forfait). Continuer ?`)) return;
       $('plGo').disabled = true;
       let done = 0, error = '';
       try {
@@ -508,6 +551,14 @@
         }
       } catch (e) { error = e.message; }
       $('plMsg').textContent = (error ? `Problème : ${error} ` : '') + `${done} texte(s) rédigé(s) par l’IA sur ${blocks.length}. Les autres gardent la phrase automatique. Relisez avant d’exporter.`;
+      const summary = $('plMsg').textContent;
+      $('plDl').disabled = true;
+      try {
+        $('plMsg').textContent = 'Rédaction de la discussion et de la conclusion…';
+        await writeSections(await window.auth.currentUser.getIdToken(), level, refList());
+        $('plMsg').textContent = summary + ' Discussion et conclusion ajoutées.';
+      } catch (e) { $('plMsg').textContent = `${summary} Discussion ou conclusion non rédigée : ${e.message}`; }
+      $('plDl').disabled = false;
       $('plGo').disabled = false;
     };
   };
