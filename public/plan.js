@@ -636,11 +636,19 @@
       $('plDl').onclick = async () => {
         $('plDl').disabled = true;
         try {
-          if (window.noriaLoadExportLibs) await window.noriaLoadExportLibs();
-          const d = getDocxLib();
-          if (!d) throw new Error('bibliothèque Word non chargée, vérifiez la connexion');
+          const blocks = [], walk = el => {
+            if (el.tagName === 'TABLE') return blocks.push({ t: 'table', rows: [...el.rows].map(r => [...r.cells].map(c => c.textContent)) });
+            if (el.tagName === 'IMG') return blocks.push({ t: 'img', data: el.getAttribute('src'), w: +el.getAttribute('width'), h: +el.getAttribute('height') });
+            if (el.querySelector('table, img, p, h2, h3')) return [...el.children].forEach(walk);
+            const c = el.getAttribute('class');
+            blocks.push({ t: c === 'cap' || c === 'ref' ? c : ({ H1: 'h1', H2: 'h2', H3: 'h3' })[el.tagName] || 'p', text: el.textContent });
+          };
+          [...$('plDoc').children].forEach(walk);
+          const res = await fetch('/.netlify/functions/exportWord', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await window.auth.currentUser.getIdToken() }, body: JSON.stringify({ blocks }) });
+          const d = await res.json().catch(() => ({}));
+          if (!res.ok || !d.file) throw new Error(d.error || `erreur ${res.status}`);
           const a = document.createElement('a');
-          a.href = URL.createObjectURL(await d.Packer.toBlob(toDocx(d, $('plDoc'))));
+          a.href = URL.createObjectURL(new Blob([Uint8Array.from(atob(d.file), c => c.charCodeAt(0))], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }));
           a.download = 'resultats.docx';
           a.click();
         } catch (e) { $('plMsg').textContent = 'Export Word impossible : ' + e.message; }
