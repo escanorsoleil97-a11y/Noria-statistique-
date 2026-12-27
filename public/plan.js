@@ -596,6 +596,13 @@
       [...document.querySelectorAll('.plFig')].map(e => { const x = DATA.map(r => r[e.value]).filter(v => !noriaIsMissing(v)), c = {}; x.forEach(v => c[v] = (c[v] || 0) + 1); const n = Object.values(c); return { e, score: n.length >= 2 && n.length <= 5 && x.length > DATA.length * .7 ? -n.reduce((a, k) => a + k / x.length * Math.log(k / x.length), 0) / Math.log(n.length) : 0 }; }).filter(o => o.score).sort((a, b) => b.score - a.score).slice(0, max).forEach(o => o.e.checked = true);
     };
     $('plMode').addEventListener('change', preFig); preFig();
+    // Reprend le dernier score créé comme variable dépendante (classe d'abord).
+    const made = Object.values(root.__noriaScores || {}).pop(), target = made && [made.level, made.score].find(x => x && [...$('plDv').options].some(o => o.value === x));
+    if (target) {
+      $('plDv').value = target; $('plDv').onchange();
+      $('plDv').insertAdjacentHTML('afterend', `<p style="padding:8px;border-radius:8px;background:#dcfce7;color:#166534">Score créé, choisi comme variable dépendante : <b>${esc(target)}</b>. Vous pouvez en choisir une autre.</p>`);
+    }
+    $('plAI').insertAdjacentHTML('afterend', '<p style="font-size:.9em">La discussion, la conclusion et les recommandations sont rédigées seulement avec « Avec IA (chimis) ».</p>');
     refsUI();
     $('plGo').onclick = async () => {
       const level = $('plMode').value, mode = level === 'master' || level === 'doctorat' ? 'detail' : 'court', dv = $('plDv').value, useAI = !!$('plAI').value;
@@ -629,13 +636,13 @@
       const blocks = [...$('plDoc').querySelectorAll('.bl')];
       const parts = Math.min(mode === 'detail' ? 6 : 5, blocks.length), rate = mode === 'detail' ? 2 : 1, size = Math.ceil(blocks.length / parts);
       const calls = Math.ceil(blocks.length / size);
-      if (size > 12) { $('plMsg').textContent = 'Trop de tableaux pour l’IA : décochez des variables.'; return; }
-      if (!confirm(`La rédaction IA des résultats coûte ${calls * rate} chimis. La discussion et la conclusion seront débitées en plus par le serveur (et peuvent exiger un forfait). Continuer ?`)) return;
+      const tooMany = size > 12;
+      if (!confirm(`La rédaction IA des résultats coûte ${tooMany ? 0 : calls * rate} chimis. La discussion et la conclusion seront débitées en plus par le serveur (et peuvent exiger un forfait). Continuer ?`)) return;
       $('plGo').disabled = true;
       let done = 0, error = '';
       try {
         const token = await window.auth.currentUser.getIdToken();
-        for (let k = 0; k < blocks.length; k += size) {
+        for (let k = 0; !tooMany && k < blocks.length; k += size) {
           $('plMsg').textContent = `Rédaction de la partie ${k / size + 1} sur ${calls}…`;
           const items = blocks.slice(k, k + size).map((el, i) => ({ id: k + i, text: 'Grand titre : ' + heading(el) + '\n' + el.querySelector('b').textContent + '\n' + (el.getAttribute('data-d') || '') + '\n' + [...el.querySelectorAll('tr')].map(r => [...r.cells].map(x => x.textContent).join(' | ')).join('\n') + '\n' + el.querySelector('.it').textContent }));
           const res = await fetch('/.netlify/functions/writeResults', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify({ mode, level, theme: val('noriaStudyTheme'), items }) });
@@ -644,7 +651,7 @@
         }
       } catch (e) { error = e.message; }
       $('plMsg').textContent = (error ? `Problème : ${error} ` : '') + `${done} texte(s) rédigé(s) par l’IA sur ${blocks.length}. Les autres gardent la phrase automatique. Relisez avant d’exporter.`;
-      const summary = $('plMsg').textContent;
+      const summary = (tooMany ? 'Trop de tableaux pour rédiger chaque interprétation : les phrases automatiques sont gardées. ' : '') + $('plMsg').textContent;
       $('plDl').disabled = true;
       try {
         $('plMsg').textContent = 'Rédaction de la discussion et de la conclusion…';
