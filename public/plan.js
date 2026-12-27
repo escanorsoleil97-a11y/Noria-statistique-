@@ -114,82 +114,13 @@
     const art = m[2].toLowerCase(), de = art === 'les' ? 'des ' : art === 'le' ? 'du ' : art === 'la' ? 'de la ' : 'de l’';
     return `${noun} ${de}${m[3]}`;
   }
-  // ---------- choix de la figure ----------
-  const SCALES = [
-    ['tres faible', 'faible', 'bas', 'moyen', 'modere', 'eleve', 'tres eleve'],
-    ['tres mauvais', 'mauvais', 'insuffisant', 'faible', 'passable', 'moyen', 'assez bon', 'bon', 'tres bon', 'excellent'],
-    ['jamais', 'rarement', 'parfois', 'souvent', 'toujours'],
-    ['pas du tout d\'accord', 'pas d\'accord', 'neutre', 'd\'accord', 'tout a fait d\'accord'],
-    ['aucun', 'non scolarise', 'primaire', 'secondaire', 'superieur', 'universitaire'],
-    ['leger', 'modere', 'severe'],
-    ['maigreur', 'normal', 'surpoids', 'obesite']
-  ];
-  // Position d'une classe numérique (« < 20 ans », « 20-30 », « 31 et plus »), null sinon.
-  function bandKey(label) {
-    const t = plain(label).trim().replace(/,(\d)/g, '.$1');
-    let m;
-    if ((m = t.match(/^(?:<=?|≤|moins de|inferieur a)\s*(\d+(?:\.\d+)?)/))) return +m[1] - 0.5;
-    if ((m = t.match(/^(?:>=?|≥|plus de|superieur a)\s*(\d+(?:\.\d+)?)/))) return +m[1] + 0.5;
-    if ((m = t.match(/^(\d+(?:\.\d+)?)\s*(?:ans|mois)?\s*(?:\+|et plus|ou plus)/))) return +m[1] + 0.5;
-    if ((m = t.match(/^[\[\]]?\s*(\d+(?:\.\d+)?)\s*(?:ans|mois)?\s*(?:$|-|–|a\s|;|enfants?$|fois$)/))) return +m[1];
-    return null;
-  }
-  // Dans une série de tranches, « Gratuit » ou « à pied » valent zéro ; les non-réponses vont à la fin.
-  function bandKeys(labels) {
-    const keys = labels.map(l => { const t = plain(l).trim(); return /^(gratuit|rien|pieton|a pied|0 fcfa)$/.test(t) ? -1 : /^(refus|ne sait pas|nsp|non precise|sans reponse)$/.test(t) ? 1e12 : bandKey(l); });
-    return keys.every(k => k !== null) && keys.filter(k => k >= 0 && k < 1e12).length >= 2 ? keys : null;
-  }
-  // rows = [[modalité, effectif, %]] ; order = ordre imposé (classes calculées par Noria).
-  function chartPlan(rows, order) {
-    let sorted = null;
-    if (order) sorted = [...rows].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]));
-    else if (bandKeys(rows.map(r => r[0]))) { const k = bandKeys(rows.map(r => r[0])); sorted = rows.map((r, i) => [r, k[i]]).sort((a, b) => a[1] - b[1]).map(q => q[0]); }
-    else {
-      const word = r => plain(r[0]).replace(/’/g, "'").trim();
-      const scale = SCALES.find(sc => rows.every(r => sc.includes(word(r))));
-      if (scale) sorted = [...rows].sort((a, b) => scale.indexOf(word(a)) - scale.indexOf(word(b)));
-    }
-    if (rows.length === 2) return { kind: 'donut', rows: sorted || rows };
-    if (sorted) return { kind: rows.length <= 5 ? 'columns' : 'bars', rows: sorted };
-    return { kind: 'bars', rows: [...rows].sort((a, b) => b[1] - a[1]) };
-  }
-  // Classes d'un histogramme : une par valeur entière si l'étendue est petite, sinon largeur « ronde ».
-  function bins(x) {
-    const min = Math.min(...x), max = Math.max(...x), txt = v => String(Math.round(v * 1000) / 1000).replace('.', ',');
-    if (x.every(Number.isInteger) && max - min <= 12) return Array.from({ length: max - min + 1 }, (_, i) => ({ label: String(min + i), n: x.filter(v => v === min + i).length }));
-    const raw = (max - min || 1) / Math.min(10, Math.ceil(Math.log2(x.length) + 1)), p = 10 ** Math.floor(Math.log10(raw));
-    let w = [1, 2, 5, 10].find(k => k * p >= raw) * p;
-    if (x.every(Number.isInteger)) w = Math.max(1, Math.round(w));
-    const start = Math.floor(min / w) * w, count = Math.max(1, Math.ceil((max - start) / w - 1e-9));
-    const out = Array.from({ length: count }, (_, i) => ({ label: `${txt(start + i * w)}-${txt(start + (i + 1) * w)}`, n: 0 }));
-    x.forEach(v => out[Math.min(count - 1, Math.floor((v - start) / w + 1e-9))].n++);
-    return out;
-  }
-  // Mélange la couleur choisie avec du blanc (une seule teinte par figure).
-  const tint = (hex, k) => '#' + [1, 3, 5].map(i => Math.round(parseInt(hex.substr(i, 2), 16) * (1 - k) + 255 * k).toString(16).padStart(2, '0')).join('');
-
-  // Réponses écrites de plusieurs façons (oui, Oui, OUI) : table « écriture → forme retenue », null si rien à réunir.
-  function variants(values) {
-    const groups = {};
-    values.forEach(v => { const k = String(v).trim().replace(/\s+/g, ' ').toLocaleLowerCase('fr'); const g = groups[k] || (groups[k] = {}); g[v] = (g[v] || 0) + 1; });
-    const map = {}, found = [];
-    Object.entries(groups).forEach(([k, g]) => {
-      const forms = Object.keys(g).sort((a, b) => g[b] - g[a]);
-      if (forms.length < 2) return;
-      const keep = k === 'oui' ? 'Oui' : k === 'non' ? 'Non' : forms[0];
-      forms.forEach(f => { map[f] = keep; });
-      found.push(`${forms.map(f => `« ${f} » (${g[f]})`).join(', ')} → « ${keep} »`);
-    });
-    return found.length ? { map, found } : null;
-  }
-
   // Texte blanc ou noir selon la couleur choisie.
   const colors = () => {
     const get = (k, d) => { try { const v = root.localStorage.getItem(k); return /^#[0-9a-f]{6}$/i.test(v) ? v : d; } catch (e) { return d; } };
     const head = get('noriaTableColor', '#1f4e79'), bar = get('noriaFigureColor', '#1f4e79'), n = parseInt(head.slice(1), 16);
     return { head, bar, text: (n >> 16) * 0.299 + (n >> 8 & 255) * 0.587 + (n & 255) * 0.114 > 150 ? '#111111' : '#ffffff' };
   };
-  if (typeof module !== 'undefined') module.exports = { variants, chartPlan, bandKey, bins, heading_, logistic, clean, chiP, chi2, kruskal, oddsRatio, rank, fisher, spearman };
+  if (typeof module !== 'undefined') module.exports = { heading_, logistic, clean, chiP, chi2, kruskal, oddsRatio, rank, fisher, spearman };
   if (!root.document) return;
 
   // ---------- écran ----------
@@ -333,7 +264,7 @@
   const toHtml = t => clean_(t).split('\n').map(l => l.trim()).filter(Boolean).map(l => /^#+\s/.test(l) ? `<h3>${esc(l.replace(/^#+\s*/, ''))}</h3>` : `<p>${esc(l)}</p>`).join('');
   async function writeSections(token, level, refs) {
     const doc = $('plDoc'), blocks = [...doc.querySelectorAll('.bl')];
-    const textOf = b => [b.querySelector('.cap'), ...b.querySelectorAll('tr'), b.querySelector('.it')].filter(Boolean).map(e => e.tagName === 'TR' ? [...e.cells].map(c => c.textContent).join(' | ') : e.textContent).concat(b.getAttribute('data-d') || []).join('\n');
+    const textOf = b => [b.querySelector('.cap'), ...b.querySelectorAll('tr'), b.querySelector('.it')].filter(Boolean).map(e => e.tagName === 'TR' ? [...e.cells].map(c => c.textContent).join(' | ') : e.textContent).join('\n');
     const results = [...blocks.filter(b => /Synthèse|ajustée/.test(b.textContent)), ...blocks.filter(b => !/Synthèse|ajustée/.test(b.textContent))].map(textOf).join('\n\n');
     const theme = val('noriaStudyTheme');
     const [profile, dp, dmin, dmax, cp, cmin, cmax, reco] = { bts: ['bts', 3, 200, 300, 2, 150, 250, 3], licence: ['licence', 4, 350, 500, 3, 200, 300, 4], doctorat: ['doctorat', 7, 800, 1100, 5, 500, 700, 6] }[level] || ['master', 6, 600, 900, 4, 300, 450, 5];
@@ -360,91 +291,42 @@
     const sub = t => { html += `<h3 contenteditable="true">${h2}.${++h3}. ${esc(t)}</h3>`; };
     const sentence = (kind, k, text) => `<p><span class="it" contenteditable="true">${kind} ${k} ${esc(text)}</span></p>`;
     const add = (title, head, rows, text) => { n++; html += `<div class="bl">${sentence('Le tableau', n, text)}<p class="cap"><b>Tableau ${n} : ${esc(title)}</b></p>${table(head, rows)}</div>`; };
-    const canvas = h => {
+    const figure = (title, rows, text) => {
+      // 2 modalités : anneau ; modalités ordonnées : barres verticales ; sinon barres horizontales triées.
+      const ordered = rows.length <= 6 && rows.every(r => /\d|^(aucun|primaire|secondaire|sup[ée]rieur|faible|moyen|bon|[ée]lev[ée]|jamais|rarement|parfois|souvent|toujours|tout à fait|pas du tout|pas d|d['’]accord|ni d)/i.test(String(r[0])));
+      const kind = rows.length === 2 ? 'pie' : ordered ? 'col' : 'bar', shown = kind === 'bar' ? [...rows].sort((a, b) => b[1] - a[1]) : rows;
       const c = document.createElement('canvas');
-      c.width = 600; c.height = h;
-      const g = c.getContext('2d');
-      g.fillStyle = '#fff'; g.fillRect(0, 0, 600, h); g.font = '18px Arial';
-      return [c, g];
-    };
-    // Coupe un libellé en lignes qui tiennent dans la largeur (3 au plus).
-    const wrap = (g, text, width) => {
-      const out = [''];
-      String(text).split(/\s+/).forEach(word => {
-        const k = out.length - 1, next = out[k] ? `${out[k]} ${word}` : word;
-        if (!out[k] || g.measureText(next).width <= width) out[k] = next; else out.push(word);
-      });
-      const cut = t => { let u = t; while (u.length > 1 && g.measureText(u + '…').width > width) u = u.slice(0, -1); return u === t ? t : u + '…'; };
-      if (out.length > 3) out.splice(2, out.length - 2, out.slice(2).join(' '));
-      return out.map(cut);
-    };
-    const lines = (g, list, x, y) => list.forEach((t, i) => g.fillText(t, x, y + 19 * i));
-    const place = (c, title, data, text) => {
-      html += `<div class="bl" data-d="${esc(data)}"><p><img width="600" height="${c.height}" src="${c.toDataURL('image/png')}" alt="${esc(title)}"></p><p class="cap"><b>Figure ${++fig} : ${esc(title)}</b></p>${sentence('La figure', fig, text)}</div>`;
-    };
-    const draw = {
-      donut(rows) {
-        const [c, g] = canvas(170), total = rows.reduce((a, r) => a + r[1], 0), tones = [colors().bar, tint(colors().bar, 0.6)];
-        let a = -Math.PI / 2;
-        rows.forEach((r, i) => {
-          const b = a + 2 * Math.PI * r[1] / total;
-          g.beginPath(); g.arc(130, 85, 80, a, b); g.arc(130, 85, 40, b, a, true); g.closePath();
-          g.fillStyle = tones[i]; g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 2; g.stroke(); a = b;
-          const y = 45 + 55 * i;
-          g.fillRect(250, y, 18, 18); g.fillStyle = '#111';
-          g.fillText(`${wrap(g, r[0], 180)[0]} : ${r[1]} (${r[2]} %)`, 278, y + 15);
-        });
-        return c;
-      },
-      bars(rows) {
-        const [c, g] = canvas(36 * rows.length + 8), max = Math.max(...rows.map(r => r[1]));
-        rows.forEach((r, i) => {
-          const w = 220 * r[1] / max, y = 6 + 36 * i, name = wrap(g, r[0], 230);
-          g.fillStyle = colors().bar; g.fillRect(250, y + 5, w, 22);
-          g.fillStyle = '#111';
-          g.font = `${name.length > 1 ? 15 : 18}px Arial`;
-          name.slice(0, 2).forEach((t, k) => g.fillText(t, 8, name.length > 1 ? y + 13 + 16 * k : y + 22));
-          g.font = '18px Arial'; g.fillText(`${r[1]} (${r[2]} %)`, 256 + w, y + 22);
-        });
-        return c;
-      },
-      // series = [{ name, values: [[effectif, %]] }] ; une série = barres simples, deux = barres groupées.
-      columns(labels, series) {
-        const [c, g] = canvas(240), max = Math.max(...series.flatMap(q => q.values.map(v => v[0]))), slot = 580 / labels.length, base = 190;
-        const tones = [colors().bar, tint(colors().bar, 0.6)], top = series.length > 1 ? 40 : 14;
-        const w = Math.min(64, slot * 0.8 / series.length);
-        g.textAlign = 'center';
-        labels.forEach((label, i) => {
-          const mid = 10 + slot * (i + 0.5);
-          series.forEach((q, j) => {
-            const [n, pct] = q.values[i], h = max ? (base - top - 30) * n / max : 0, x = mid + (j - series.length / 2) * w;
-            g.fillStyle = tones[j]; g.fillRect(x + 1, base - h, w - 2, h);
-            g.fillStyle = '#111';
-            if (pct !== null) { g.font = `${w < 44 ? 12 : 16}px Arial`; g.fillText(String(n), x + w / 2, base - h - 19); g.fillText(`(${pct} %)`, x + w / 2, base - h - 4); }
-            else { g.font = '15px Arial'; g.fillText(String(n), x + w / 2, base - h - 5); }
-          });
-          g.font = `${labels.length > 6 ? 12 : 16}px Arial`; g.fillStyle = '#111';
-          lines(g, wrap(g, label, slot - 4), mid, base + 18);
-        });
-        g.strokeStyle = '#666'; g.lineWidth = 1; g.beginPath(); g.moveTo(10, base); g.lineTo(590, base); g.stroke();
-        if (series.length > 1) {
-          g.textAlign = 'left'; g.font = '13px Arial';
-          series.forEach((q, j) => { const x = 20 + 290 * j; g.fillStyle = tones[j]; g.fillRect(x, 8, 14, 14); g.fillStyle = '#111'; g.fillText(wrap(g, q.name, 250)[0], x + 20, 20); });
-        }
-        return c;
-      }
-    };
-    // La figure dépend de la variable : 2 modalités, ordonnées ou non.
-    const figure = (name, title, rows, text) => {
-      const plan = chartPlan(rows, (root.__classOrder || {})[name]);
-      const c = plan.kind === 'columns' ? draw.columns(plan.rows.map(r => r[0]), [{ values: plan.rows.map(r => [r[1], r[2]]) }]) : draw[plan.kind](plan.rows);
-      place(c, title, plan.rows.map(r => r.join(' | ')).join(' ; '), text);
+      c.width = 600; c.height = kind === 'pie' ? 240 : kind === 'col' ? 300 : 44 * rows.length + 12;
+      const g = c.getContext('2d'), max = Math.max(...rows.map(r => r[1])), label = r => `${r[1]} (${r[2]} %)`;
+      g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.font = '15px Arial';
+      const paint = (i, fn) => { g.fillStyle = colors().bar; g.globalAlpha = i % 2 ? 0.55 : 1; fn(); g.globalAlpha = 1; };
+      if (kind === 'pie') {
+        const total = rows[0][1] + rows[1][1]; let from = -Math.PI / 2;
+        rows.forEach((r, i) => { const to = from + 2 * Math.PI * r[1] / total; paint(i, () => { g.beginPath(); g.arc(130, 120, 100, from, to); g.arc(130, 120, 55, to, from, true); g.fill(); g.fillRect(270, 85 + 40 * i, 18, 18); }); g.fillStyle = '#111'; g.fillText(`${String(r[0]).slice(0, 22)} : ${label(r)}`, 298, 100 + 40 * i); from = to; });
+      } else if (kind === 'col') {
+        const step = 600 / rows.length; g.textAlign = 'center';
+        rows.forEach((r, i) => { const v = 220 * r[1] / max, x = step * i + step / 2; paint(i, () => g.fillRect(x - step * 0.3, 260 - v, step * 0.6, v)); g.fillStyle = '#111'; g.fillText(label(r), x, 253 - v, step - 4); g.fillText(String(r[0]), x, 282, step - 4); });
+      } else shown.forEach((r, i) => { const w = 270 * r[1] / max, y = 10 + 44 * i; paint(i, () => g.fillRect(200, y, w, 28)); g.fillStyle = '#111'; g.fillText(String(r[0]).slice(0, 24), 8, y + 19); g.fillText(label(r), 206 + w, y + 19); });
+      html += `<div class="bl" data-d="${esc(rows.map(r => r.join(' | ')).join(' ; '))}"><p><img width="600" height="${c.height}" src="${c.toDataURL('image/png')}" alt=""></p><p class="cap"><b>Figure ${++fig} : ${esc(title)}</b></p>${sentence('La figure', fig, text)}</div>`;
     };
     const histogram = name => {
-      const x = col(name).map(v => noriaParseNum(v)).filter(isFinite);
-      if (!x.length) { html += `<p>${esc(name)} : aucune valeur exploitable.</p>`; return; }
-      const q = stats(name), h = bins(x);
-      place(draw.columns(h.map(b => b.label), [{ values: h.map(b => [b.n, h.length <= 8 ? fr(100 * b.n / x.length) : null]) }]), `Distribution de ${name}`, h.map(b => `${b.label} : ${b.n}`).join(' ; '), `montre une moyenne de ${fr(q.m)} ± ${fr(q.sd)} (minimum ${fr(q.min)}, maximum ${fr(q.max)}, N = ${q.n}).`);
+      const x = col(name).map(v => noriaParseNum(v)).filter(isFinite), lo = Math.min(...x), hi = Math.max(...x);
+      if (x.length < 10 || hi === lo) return;
+      const w = (hi - lo) / 6, f1 = v => fr(v, Number.isInteger(w) ? 0 : 1);
+      const rows = [0, 1, 2, 3, 4, 5].map(i => { const k = x.filter(v => Math.min(5, Math.floor((v - lo) / w)) === i).length; return [`${f1(lo + i * w)}-${f1(lo + (i + 1) * w)}`, k, fr(100 * k / x.length)]; });
+      figure(`Distribution de ${name}`, rows, `montre la distribution de ${name} sur ${x.length} observations (de ${fr(lo)} à ${fr(hi)}).`);
+    };
+    const grouped = (title, names, table, text) => {
+      const c = document.createElement('canvas'); c.width = 600; c.height = 310;
+      const g = c.getContext('2d'), step = 600 / table.length, bw = step * 0.8 / names.length;
+      g.fillStyle = '#fff'; g.fillRect(0, 0, 600, 310); g.font = '13px Arial';
+      const paint = (j, fn) => { g.fillStyle = colors().bar; g.globalAlpha = 1 - j * 0.25; fn(); g.globalAlpha = 1; };
+      names.forEach((n, j) => { paint(j, () => g.fillRect(10 + j * 145, 8, 14, 14)); g.fillStyle = '#111'; g.textAlign = 'left'; g.fillText(n, 30 + j * 145, 20, 115); });
+      g.textAlign = 'center';
+      table.forEach((r, i) => { const counts = names.map((n, j) => parseInt(r[j + 1], 10)), total = counts.reduce((a, b) => a + b, 0);
+        counts.forEach((k, j) => { const pc = total ? 100 * k / total : 0, x = step * i + step * 0.1 + bw * j, v = 2.1 * pc; paint(j, () => g.fillRect(x, 270 - v, bw - 2, v)); g.fillStyle = '#111'; g.fillText(`${Math.round(pc)} %`, x + bw / 2, 264 - v, bw); });
+        g.fillText(String(r[0]), step * i + step / 2, 292, step - 4); });
+      html += `<div class="bl" data-d="${esc(table.map(r => r.slice(0, names.length + 1).join(' | ')).join(' ; '))}"><p><img width="600" height="310" src="${c.toDataURL('image/png')}" alt=""></p><p class="cap"><b>Figure ${++fig} : ${esc(title)}</b></p>${sentence('La figure', fig, text)}</div>`;
     };
     const freq = name => { const x = col(name).filter(v => v !== null); return { total: x.length, rows: levels(name).map(l => { const k = x.filter(v => v === l).length; return [l, k, fr(100 * k / x.length)]; }) }; };
     const stats = name => { const x = col(name).map(v => noriaParseNum(v)).filter(isFinite), m = x.reduce((a, b) => a + b, 0) / x.length; return { n: x.length, m, sd: Math.sqrt(x.reduce((a, b) => a + (b - m) ** 2, 0) / Math.max(1, x.length - 1)), min: Math.min(...x), max: Math.max(...x) }; };
@@ -452,31 +334,20 @@
     // Une variable = un tableau OU une figure, jamais les deux.
     const describe = name => {
       sub(name);
-      if (num(name)) return histogram(name);
+      if (num(name)) { const q = stats(name); add(`Description de ${name}`, ['Effectif', 'Moyenne ± écart-type', 'Minimum', 'Maximum'], [[q.n, `${fr(q.m)} ± ${fr(q.sd)}`, fr(q.min), fr(q.max)]], `indique une moyenne de ${fr(q.m)} ± ${fr(q.sd)}.`); return; }
       const f = freq(name);
-      if (f.rows.length >= 2 && f.rows.length <= 8) figure(name, `Répartition selon ${name}`, f.rows, `montre ${main(f.rows)} (N = ${f.total}).`);
+      if (f.rows.length >= 2 && f.rows.length <= 4) figure(`Répartition selon ${name}`, f.rows, `montre ${main(f.rows)}.`);
       else add(`Répartition selon ${name}`, ['Modalité', 'Effectif', 'Pourcentage'], f.rows.concat([['Total', f.total, '100,0']]), `montre ${main(f.rows)}.`);
     };
-    // Au moins 3 questions Oui/Non dans une section : un seul tableau au lieu d'un anneau par question.
-    const yesNo = v => !num(v) && levels(v).map(l => l.toLocaleLowerCase('fr')).sort().join('|') === 'non|oui';
-    const yesNoTable = names => {
-      const items = names.map(v => { const f = freq(v), get = w => f.rows.find(r => r[0].toLocaleLowerCase('fr') === w); return { v, total: f.total, yes: get('oui'), no: get('non') }; });
-      const share = o => o.yes[1] / o.total, sorted = [...items].sort((a, b) => share(b) - share(a)), hi = sorted[0], lo = sorted[sorted.length - 1];
-      add('Réponses aux questions Oui/Non', ['Question', 'N', 'Oui n (%)', 'Non n (%)'], items.map(o => [o.v, o.total, `${o.yes[1]} (${o.yes[2]})`, `${o.no[1]} (${o.no[2]})`]), `regroupe ${items.length} questions. La réponse « Oui » va de ${lo.yes[2]} % (${lo.v}) à ${hi.yes[2]} % (${hi.v}).`);
-    };
     // Un seul tableau récapitulatif pour les caractéristiques de la population.
-    // Exception : les variables ordonnées (âge, niveau) de 3 à 5 classes sont montrées en barres verticales.
     const profile = names => {
-      const ordered = names.filter(v => !num(v) && levels(v).length >= 3 && chartPlan(freq(v).rows, (root.__classOrder || {})[v]).kind === 'columns');
       const rows = [], msg = [];
-      names = names.filter(v => !ordered.includes(v));
       names.forEach(v => {
         if (num(v)) { const q = stats(v); rows.push([v, 'Moyenne ± écart-type', `${fr(q.m)} ± ${fr(q.sd)}`, '-']); msg.push(`${v} : moyenne ${fr(q.m)}`); return; }
         const f = freq(v); f.rows.forEach((r, i) => rows.push([i ? '' : v, r[0], r[1], r[2]]));
         const top = f.rows.slice().sort((a, b) => b[1] - a[1])[0]; msg.push(`${v} : « ${top[0]} » (${top[2]} %)`);
       });
-      if (rows.length) add('Caractéristiques de la population', ['Variable', 'Modalité', 'Effectif', '%'], rows, `présente le profil des ${DATA.length} participants. ${msg.join(' ; ')}.`);
-      ordered.forEach(v => { const f = freq(v); figure(v, `Répartition selon ${v}`, f.rows, `montre ${main(f.rows)} (N = ${f.total}).`); });
+      add('Caractéristiques de la population', ['Variable', 'Modalité', 'Effectif', '%'], rows, `présente le profil des ${DATA.length} participants. ${msg.join(' ; ')}.`);
     };
     // Croisement d'un facteur avec la variable dépendante
     const test = f => {
@@ -510,18 +381,9 @@
         ors = L.slice(1).map((l, i) => { const c = cells[i + 1], k = c.indexOf(' ['); return [`${l} / ${L[0]}`, c.slice(0, k), c.slice(k + 1)]; });
         extra = ` L’OR brut porte sur la réponse « ${D[e]} », avec « ${L[0]} » comme référence.${cells.some(c => c.endsWith('*')) ? ' * : case nulle corrigée (0,5).' : ''}`;
       }
-      return { f, p, weak, name, extra, ors, head, rows, L, D, t };
+      return { f, p, weak, name, extra, ors, head, rows };
     };
     const verdict = r => r.weak ? 'comporte des effectifs trop faibles pour conclure.' : `${r.p < .05 ? 'montre une association statistiquement significative' : 'ne montre pas d’association significative'} (${r.name}, p ${r.p < .001 ? '' : '= '}${pv(r.p)}).`;
-    // Comparaison de deux lieux (aires de santé, sites…) : barres groupées à la place du tableau.
-    const compares = r => r.t && r.L.length === 2 && r.D.length <= 5 && /(^|[^a-z])(aires?|districts?|sites?|zones?|villages?|quartiers?|centres?|fosa|formations? sanitaires?|hopital|hopitaux|etablissements?)([^a-z]|$)/.test(plain(r.f));
-    const grouped = r => {
-      const totals = r.D.map((d, j) => [d, r.t[0][j] + r.t[1][j]]);
-      const labels = chartPlan(totals, (root.__classOrder || {})[dv]).rows.map(x => x[0]);
-      const series = r.L.map((name, i) => { const s = r.t[i].reduce((a, b) => a + b, 0); return { name: `${name} (n = ${s})`, values: labels.map(d => { const k = r.t[i][r.D.indexOf(d)]; return [k, fr(100 * k / s)]; }) }; });
-      const or = (r.ors || []).map(o => ` OR brut ${o[0]} : ${o[1]} ${o[2]}.`).join('');
-      place(draw.columns(labels, series), `${dv} selon ${r.f}`, series.map(q => `${q.name} : ${q.values.map((v, k) => `${labels[k]} ${v[0]} (${v[1]} %)`).join(', ')}`).join(' ; '), verdict(r) + or + (r.extra || ''));
-    };
     const all = factors, targets = (objs || []).map(o => o.v);
     factors = factors.filter(f => !targets.includes(f));
     const soc = factors.filter(f => socio.test(plain(f))), others = factors.filter(f => !soc.includes(f));
@@ -529,22 +391,22 @@
     html += `<h1>${esc(val('noriaStudyTheme') || 'Résultats de l’étude')}</h1>`;
     if (level === 'doctorat') { part('Analyse statistique'); html += '<p contenteditable="true">Les variables qualitatives sont décrites par leurs effectifs et pourcentages, les variables quantitatives par la moyenne et l’écart-type. Les associations sont étudiées par le Khi-deux ou le test exact de Fisher, les tests de Mann-Whitney ou de Kruskal-Wallis et la corrélation de Spearman. Le seuil de signification est de 5 %.</p>'; }
     if (soc.length) { part('Caractéristiques des participants'); profile(soc); }
-    if (heads.length) { part('Description des variables étudiées'); heads.forEach(h => { let l = others.filter(f => titles[f] === h); const yn = l.filter(yesNo), grouped = yn.length >= 3 ? yn : []; l = l.filter(f => !grouped.includes(f)); if (bts) { sub(h); l.forEach(v => { const k = h3; describe(v); h3 = k; html = html.replace(`<h3 contenteditable="true">${h2}.${k + 1}. ${esc(v)}</h3>`, ''); }); } else l.forEach(describe); if (grouped.length) { if (!bts) sub('Questions à réponse Oui ou Non'); yesNoTable(grouped); } }); }
+    if (heads.length) { part('Description des variables étudiées'); heads.forEach(h => { const l = others.filter(f => titles[f] === h); if (bts) { sub(h); l.forEach(v => { const k = h3; describe(v); h3 = k; html = html.replace(`<h3 contenteditable="true">${h2}.${k + 1}. ${esc(v)}</h3>`, ''); }); } else l.forEach(describe); }); }
     const block = (title, factors, links) => {
     part(title);
     const f = freq(dv);
-    if (num(dv)) histogram(dv);
-    else figure(dv, `Répartition selon ${dv}`, f.rows, `montre ${main(f.rows)} (N = ${f.total}).`);
+    if (num(dv)) { const q = stats(dv); add(`Description de ${dv}`, ['Effectif', 'Moyenne ± écart-type'], [[q.n, `${fr(q.m)} ± ${fr(q.sd)}`]], `indique une moyenne de ${fr(q.m)} ± ${fr(q.sd)}.`); histogram(dv); }
+    else figure(`Répartition selon ${dv}`, f.rows, `montre ${main(f.rows)}.`);
     const res = links ? factors.map(test).filter(Boolean) : [];
     if (!res.length) return;
     part(`Facteurs associés à la variable « ${dv} »`);
     const hasOR = res.some(r => r.ors && r.ors.length), ref = D => hasOR ? ` L’OR brut porte sur la réponse « ${D} ».${res.some(r => (r.ors || []).some(o => o.join(' ').includes('*'))) ? ' * : case nulle corrigée (0,5).' : ''}` : '';
     const verdict_ = r => r.weak ? 'Effectifs insuffisants' : r.p < .05 ? 'Significatif' : 'Non significatif';
     const recap = () => add(`Synthèse des associations avec ${dv}`, hasOR ? ['Facteur', 'Comparaison', 'OR brut', 'IC 95 %', 'p', 'Conclusion'] : ['Facteur', 'Test', 'p', 'Conclusion'], hasOR
-      ? res.flatMap(r => (r.ors && r.ors.length ? r.ors : [['-', '-', '-']]).map((o, i) => [i ? '' : r.f, ...o, i ? '' : r.weak ? 'non calculé' : pv(r.p), i ? '' : verdict_(r)]))
-      : res.map(r => [r.f, r.name, r.weak ? 'non calculé' : pv(r.p), verdict_(r)]), `résume les croisements : ${res.filter(r => !r.weak && r.p < .05).map(r => r.f).join(', ') || 'aucun facteur'} ${res.filter(r => !r.weak && r.p < .05).length > 1 ? 'sont associés' : res.some(r => !r.weak && r.p < .05) ? 'est associé' : 'n’est associé'} à ${dv}.${ref(levels(dv).find(d => /^(oui|yes)$/.test(plain(d))) || levels(dv)[1])}`);
+      ? res.flatMap(r => (r.ors && r.ors.length ? r.ors : [['-', '-', '-']]).map((o, i) => [i ? '' : r.f, ...o, i ? '' : r.weak ? '-' : pv(r.p), i ? '' : verdict_(r)]))
+      : res.map(r => [r.f, r.name, r.weak ? '-' : pv(r.p), verdict_(r)]), `résume les croisements : ${res.filter(r => !r.weak && r.p < .05).map(r => r.f).join(', ') || 'aucun facteur'} ${res.filter(r => !r.weak && r.p < .05).length > 1 ? 'sont associés' : 'est associé'} à ${dv}.${ref(levels(dv).find(d => /^(oui|yes)$/.test(plain(d))) || levels(dv)[1])}`);
     if (bts) recap();
-    else { res.forEach(r => { sub(`${r.f} et ${dv}`); if (compares(r)) grouped(r); else add(`${dv} selon ${r.f}`, r.head, r.rows, verdict(r) + (r.extra || '')); }); if (long) { sub('Synthèse'); recap(); } }
+    else { res.forEach(r => { sub(`${r.f} et ${dv}`); add(`${dv} selon ${r.f}`, r.head, r.rows, verdict(r) + (r.extra || '')); const names = (r.head || []).filter(t => / n \(%\)$/.test(t)).map(t => t.replace(/ n \(%\)$/, '')); if (!r.weak && r.p < .05 && names.length >= 2 && names.length <= 4 && r.rows.length <= 4) grouped(`${dv} selon ${r.f}`, names, r.rows, `compare les pourcentages de ${dv} selon ${r.f}.`); }); if (long) { sub('Synthèse'); recap(); } }
       adjusted(factors);
     };
     // Analyse ajustée : seulement si la variable est en deux classes et les effectifs suffisants.
@@ -553,9 +415,6 @@
       const no = why => { html += `<p>Cette analyse n’a pas été faite : ${esc(why)} Montrez ce point à votre encadreur.</p>`; };
       const D = levels(dv);
       if (num(dv) || D.length !== 2) return no('Noria ne la fait pour l’instant que pour une variable à deux réponses (oui/non).');
-      const partial = factors.filter(f => missingPct(f) > 10);
-      factors = factors.filter(f => !partial.includes(f));
-      if (partial.length) html += `<p>Facteurs écartés de l’analyse ajustée (plus de 10 % sans réponse) : ${esc(partial.join(' ; '))}.</p>`;
       if (factors.length < 2) return no('il faut au moins deux facteurs.');
       const event = D.find(d => /^(oui|yes)$/.test(plain(d))) || D[1];
       const cols = factors.map(col), y0 = col(dv);
@@ -567,7 +426,7 @@
         L.slice(1).forEach(l => terms.push({ f, l, ref: L[0], label: `${f} : ${l} (comparé à ${L[0]})`, x: i => cols[j][i] === l ? 1 : 0 }));
       });
       const y = keep.map(i => y0[i] === event ? 1 : 0), events = y.reduce((a, b) => a + b, 0), small = Math.min(events, y.length - events);
-      if (!terms.length || small < 10 * terms.length) return no(`il y a trop de facteurs pour l’effectif : ${terms.length} paramètres à estimer, alors que ${small} personnes dans le plus petit groupe en permettent environ ${Math.floor(small / 10)}. Décochez les facteurs les moins utiles à vos objectifs.`);
+      if (!terms.length || small < 10 * terms.length) return no(`trop peu de personnes pour analyser ces facteurs ensemble (${small} dans le plus petit groupe, au moins ${10 * terms.length} recommandées).`);
       const m = logistic(keep.map(i => [1, ...terms.map(t => t.x(i))]), y);
       if (!m) return no('les données ne permettent pas un calcul stable (un groupe très petit ou des facteurs redondants).');
       const out = terms.map((t, k) => { const b = m.b[k + 1], se = m.se[k + 1]; return { ...t, or: Math.exp(b), lo: Math.exp(b - 1.96 * se), hi: Math.exp(b + 1.96 * se), p: chiP((b / se) ** 2, 1) }; });
@@ -588,18 +447,18 @@
       const tag = el.tagName;
       if (tag === 'DIV') return [...el.children].forEach(walk);
       if (tag === 'TABLE') {
-        out.push(new d.Table({ width: { size: 100, type: d.WidthType.PERCENTAGE }, rows: [...el.querySelectorAll('tr')].map((r, i) => new d.TableRow({ tableHeader: i === 0, cantSplit: true, children: [...r.children].map((c, j) => new d.TableCell({ shading: { fill: i === 0 ? colors().head.slice(1) : i % 2 ? 'FFFFFF' : 'EEF3FA', type: 'clear', color: 'auto' }, borders: { top: line, bottom: line, left: line, right: line }, margins: { top: 10, bottom: 10, left: 60, right: 60 }, children: [new d.Paragraph({ alignment: j ? 'center' : 'left', children: [new d.TextRun({ text: c.textContent, bold: i === 0, color: i === 0 ? colors().text.slice(1) : '111111', size: 17 })] })] })) })) }), new d.Paragraph(''));
+        out.push(new d.Table({ width: { size: 100, type: d.WidthType.PERCENTAGE }, rows: [...el.querySelectorAll('tr')].map((r, i) => new d.TableRow({ tableHeader: i === 0, cantSplit: true, children: [...r.children].map((c, j) => new d.TableCell({ shading: { fill: i === 0 ? colors().head.slice(1) : i % 2 ? 'FFFFFF' : 'EEF3FA', type: 'clear', color: 'auto' }, borders: { top: line, bottom: line, left: line, right: line }, margins: { top: 60, bottom: 60, left: 100, right: 100 }, children: [new d.Paragraph({ alignment: j ? 'center' : 'left', children: [new d.TextRun({ text: c.textContent, bold: i === 0, color: i === 0 ? colors().text.slice(1) : '111111', size: 20 })] })] })) })) }), new d.Paragraph(''));
         return;
       }
       const img = el.querySelector('img');
       if (img) {
         const data = Uint8Array.from(atob(img.getAttribute('src').split(',')[1]), c => c.charCodeAt(0));
-        out.push(new d.Paragraph({ alignment: 'center', keepNext: true, children: [new d.ImageRun({ type: 'png', data, transformation: { width: 360, height: Math.round(Number(img.getAttribute('height') || 240) * 0.6) } })] }));
+        out.push(new d.Paragraph({ alignment: 'center', keepNext: true, children: [new d.ImageRun({ type: 'png', data, transformation: { width: 480, height: Math.round(Number(img.getAttribute('height') || 300) * 0.8) } })] }));
         return;
       }
       const cap = el.getAttribute('class') === 'cap';
       const heading = { H1: d.HeadingLevel.TITLE, H2: d.HeadingLevel.HEADING_1, H3: d.HeadingLevel.HEADING_2 }[tag];
-      out.push(new d.Paragraph({ heading, alignment: cap || tag === 'H1' ? 'center' : tag === 'P' ? 'both' : 'left', indent: el.getAttribute('class') === 'ref' ? { left: 720, hanging: 720 } : undefined, keepNext: cap || !!heading, spacing: { before: 60, after: 60 }, children: [new d.TextRun({ text: el.textContent, bold: cap })] }));
+      out.push(new d.Paragraph({ heading, alignment: cap || tag === 'H1' ? 'center' : tag === 'P' ? 'both' : 'left', indent: el.getAttribute('class') === 'ref' ? { left: 720, hanging: 720 } : undefined, keepNext: cap, spacing: { before: 120, after: 120 }, children: [new d.TextRun({ text: el.textContent, bold: cap })] }));
     };
     [...rootEl.children].forEach(walk);
     return new d.Document({ sections: [{ children: out }] });
@@ -713,16 +572,7 @@
       const heads = [...document.querySelectorAll('.plHead')];
       const titles = Object.fromEntries(boxes.map((i, k) => [i.value, heads[k].value.trim() || 'Variables étudiées']));
       const left = COLS.map(v => v.name).filter(v => !(objs ? objs.some(o => o.v === v) : v === dv) && !factors.includes(v)).map(v => [v, usable.some(u => u.name === v) ? 'Non cochée' : 'Identifiant, texte libre ou plus de 8 modalités']);
-      const used = [...new Set([dv, ...factors, ...(objs || []).map(o => o.v)].filter(Boolean))];
-      let fixes = used.map(name => ({ name, fix: COLS.find(c => c.name === name).type === 'num' ? null : variants(col(name).filter(v => v !== null)) })).filter(o => o.fix);
-      if (fixes.length && !confirm(`Attention : certaines réponses sont écrites de plusieurs façons.\n\n${fixes.map(o => `${o.name} : ${o.fix.found.join(' ; ')}`).join('\n')}\n\nOK : les réunir pour ces résultats (votre fichier n’est pas modifié).\nAnnuler : les compter séparément.`)) fixes = [];
-      const saved = DATA.map(r => fixes.map(o => r[o.name]));
-      let body;
-      try {
-        DATA.forEach(r => fixes.forEach(o => { if (!miss(r[o.name])) { const t = String(r[o.name]).trim(); r[o.name] = o.fix.map[t] || t; } }));
-        body = document_(dv, factors, titles, level, objs);
-      } finally { DATA.forEach((r, i) => fixes.forEach((o, j) => { r[o.name] = saved[i][j]; })); }
-      $('plOut').innerHTML = `<button class="btn btn-secondary" id="plDl">Télécharger pour Word</button><div id="plDoc" style="overflow-x:auto">${body}</div>`;
+      $('plOut').innerHTML = `<button class="btn btn-secondary" id="plDl">Télécharger pour Word</button><div id="plDoc" style="overflow-x:auto">${document_(dv, factors, titles, level, objs)}</div>`;
       const html = () => $('plDoc').innerHTML.replace(/ contenteditable="true"/g, '');
       $('plDl').onclick = async () => {
         $('plDl').disabled = true;

@@ -23,28 +23,3 @@ assert.deepStrictEqual(clean('N', ['Age', 'S', 'Q1', 'N'], meta), ['Age']);
 assert.deepStrictEqual(clean('Prise', ['Age', 'S', 'Q1', 'N'], meta), ['Age', 'N']);
 assert.deepStrictEqual(clean('Prise', ['Q1', 'Q2'], meta), ['Q1', 'Q2']);
 console.log('exclusions : OK');
-
-// Choix de la figure
-{
-  const assert = require('assert');
-  const { chartPlan, bins } = require('../public/plan.js');
-  const rows = (...l) => l.map((x, i) => [x, i + 1, '0']);
-  assert.strictEqual(chartPlan(rows('Non', 'Oui')).kind, 'donut');
-  const age = chartPlan(rows('31 et plus', '< 20 ans', '20-30 ans'));
-  assert.deepStrictEqual([age.kind, age.rows.map(r => r[0])], ['columns', ['< 20 ans', '20-30 ans', '31 et plus']]);
-  assert.deepStrictEqual(chartPlan(rows('Supérieur', 'Aucun', 'Primaire')).rows.map(r => r[0]), ['Aucun', 'Primaire', 'Supérieur']);
-  const radio = chartPlan(rows('Radio', 'Famille', 'Affiche'));
-  assert.deepStrictEqual([radio.kind, radio.rows[0][0]], ['bars', 'Affiche']);
-  const x = [18, 19, 22, 25.5, 31, 40, 64];
-  assert.strictEqual(bins(x).reduce((a, b) => a + b.n, 0), x.length);
-  console.log('figures : OK');
-}
-
-// Réponses écrites de plusieurs façons
-{
-  const assert = require('assert');
-  const { variants } = require('../public/plan.js');
-  assert.deepStrictEqual(variants(['oui', 'Oui', 'OUI', 'Non', 'non']).map, { oui: 'Oui', Oui: 'Oui', OUI: 'Oui', Non: 'Non', non: 'Non' });
-  assert.strictEqual(variants(['Oui', 'Non', 'Oui']), null);
-  console.log('variantes : OK');
-}
