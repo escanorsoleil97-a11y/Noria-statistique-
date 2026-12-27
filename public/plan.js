@@ -217,6 +217,14 @@
   const table = (head, rows) => `<table style="border-collapse:collapse;width:100%"><tr>${head.map(h => `<th style="${TD}background:${colors().head};color:${colors().text}">${esc(h)}</th>`).join('')}</tr>${rows.map((r, i) => `<tr>${r.map((c, j) => `<td style="${TD}background:${i % 2 ? '#eef3fa' : '#fff'};text-align:${j ? 'center' : 'left'}">${esc(c)}</td>`).join('')}</tr>`).join('')}</table>`;
 
   // ---------- références, discussion et conclusion ----------
+  const uniqueRefs = list => { const seen = new Set(); return list.map(r => r.replace(/^\s*(\[?\d+\]?[.)]\s*|[-•]\s*)/, '').trim()).filter(r => { const doi = /10\.\d{4,9}\/\S+/.exec(r), k = doi ? doi[0].replace(/[.,;]+$/, '').toLowerCase() : r.toLowerCase().replace(/\W+/g, ''); if (!r || seen.has(k)) return false; seen.add(k); return true; }).sort((a, b) => a.localeCompare(b, 'fr')); };
+  // Intervalles (et OR qui les précèdent) cités par l'IA mais absents des tableaux.
+  const wrongNumbers = (text, results) => {
+    const re = /(?:(\d+[.,]\d+)[^\d\[\]]{0,25})?\[\s*(\d+[.,]\d+)\s*[–—-]\s*(\d+[.,]\d+)\s*\]/g, n = v => v.replace('.', ',');
+    const pairs = new Set(), triples = new Set();
+    for (const m of results.matchAll(re)) { pairs.add(`${n(m[2])}-${n(m[3])}`); if (m[1]) triples.add(`${n(m[1])}|${n(m[2])}-${n(m[3])}`); }
+    return [...text.matchAll(re)].filter(m => { const p = `${n(m[2])}-${n(m[3])}`; return !pairs.has(p) || (m[1] && !triples.has(`${n(m[1])}|${p}`)); }).map(m => m[0]);
+  };
   const extractRefs = text => {
     const lines = String(text || '').split('\n').map(l => l.trim());
     let start = -1;
@@ -261,14 +269,14 @@
     if (val('noriaSpecificObjectives').split(/[\n.;]+/).filter(t => /associ|facteurs|déterminants|lien|influen/i.test(t)).length > 1) $('plRefMsg').insertAdjacentHTML('beforebegin', '<p style="padding:10px;border-radius:8px;background:#fef3c7;color:#92400e;font-weight:600">Vos objectifs semblent viser plusieurs variables dépendantes : mettez un objectif par ligne et choisissez une colonne pour chacun.</p>');
   }
   const clean_ = t => String(t).replace(/\*\*|__|`/g, '');
-  const toHtml = t => clean_(t).split('\n').map(l => l.trim()).filter(Boolean).map(l => /^#+\s/.test(l) ? `<h3>${esc(l.replace(/^#+\s*/, ''))}</h3>` : `<p>${esc(l)}</p>`).join('');
+  const toHtml = t => clean_(t).split('\n').map(l => l.trim()).filter((l, i) => l && !(i < 2 && /^#*\s*(discussion|conclusion( et recommandations)?)\s*:?$/i.test(l))).map(l => /^#+\s/.test(l) ? `<h3>${esc(l.replace(/^#+\s*/, ''))}</h3>` : `<p>${esc(l)}</p>`).join('');
   async function writeSections(token, level, refs) {
     const doc = $('plDoc'), blocks = [...doc.querySelectorAll('.bl')];
     const textOf = b => [b.querySelector('.cap'), ...b.querySelectorAll('tr'), b.querySelector('.it')].filter(Boolean).map(e => e.tagName === 'TR' ? [...e.cells].map(c => c.textContent).join(' | ') : e.textContent).join('\n');
     const results = [...blocks.filter(b => /Synthèse|ajustée/.test(b.textContent)), ...blocks.filter(b => !/Synthèse|ajustée/.test(b.textContent))].map(textOf).join('\n\n');
     const theme = val('noriaStudyTheme');
     const [profile, dp, dmin, dmax, cp, cmin, cmax, reco] = { bts: ['bts', 3, 200, 300, 2, 150, 250, 3], licence: ['licence', 4, 350, 500, 3, 200, 300, 4], doctorat: ['doctorat', 7, 800, 1100, 5, 500, 700, 6] }[level] || ['master', 6, 600, 900, 4, 300, 450, 5];
-    refs = [...refs].sort((a, b) => a.localeCompare(b, 'fr'));
+    refs = uniqueRefs(refs);
     const ask = async body => {
       const res = await fetch('/.netlify/functions/generateAcademicText', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify(body) });
       const d = await res.json().catch(() => ({}));
@@ -279,10 +287,13 @@
     doc.insertAdjacentHTML('beforeend', `<h2>Discussion</h2>${toHtml(discussion)}`);
     const conclusion = await ask({ textType: 'conclusion', theme, results: results.slice(0, 4000), discussionText: clean_(discussion).slice(0, 1200), paras: cp, wMin: cmin, wMax: cmax, recoCount: reco, recoTarget: 'auto', profile, structureLabel: 'Synthèse, réponse à la problématique, recommandations numérotées, perspectives' });
     doc.insertAdjacentHTML('beforeend', `<h2>Conclusion et recommandations</h2>${toHtml(conclusion)}`);
-    if (refs.length) doc.insertAdjacentHTML('beforeend', `<h2>Références bibliographiques</h2>${refs.map(r => `<p class="ref" style="padding-left:1.27cm;text-indent:-1.27cm">${esc(r)}</p>`).join('')}`);
+    const wrong = wrongNumbers(`${discussion}\n${conclusion}`, results);
+    if (refs.length) doc.insertAdjacentHTML('beforeend', `<h2>Références bibliographiques</h2>${refs.map((r, i) => `<p class="ref" style="padding-left:1.27cm;text-indent:-1.27cm">${i + 1}. ${esc(r)}</p>`).join('')}`);
+    return wrong;
   }
-  root.__plExtractRefs = extractRefs;
+  root.__plExtractRefs = extractRefs; root.__plCheck = wrongNumbers; root.__plRefs = uniqueRefs;
 
+  const FIGS = { bts: [3, 0, 'BTS'], licence: [4, 1, 'Licence'], master: [5, 2, 'Master'], doctorat: [6, 3, 'Doctorat'] };
   function document_(dv, factors, titles, level, objs) {
     const bts = level === 'bts', long = level === 'master' || level === 'doctorat';
     let n = 0, fig = 0, h2 = 0, h3 = 0, html = '';
@@ -332,11 +343,26 @@
     const stats = name => { const x = col(name).map(v => noriaParseNum(v)).filter(isFinite), m = x.reduce((a, b) => a + b, 0) / x.length; return { n: x.length, m, sd: Math.sqrt(x.reduce((a, b) => a + (b - m) ** 2, 0) / Math.max(1, x.length - 1)), min: Math.min(...x), max: Math.max(...x) }; };
     const main = rows => { const k = Math.max(...rows.map(r => r[1])), t = rows.filter(r => r[1] === k); return t.length > 1 ? `des effectifs égaux pour ${t.map(r => `« ${r[0]} »`).join(' et ')} (${t[0][2]} % chacun)` : `une prédominance de « ${t[0][0]} » (${t[0][2]} %)`; };
     // Une variable = un tableau OU une figure, jamais les deux.
+    const picked = [...document.querySelectorAll('.plFig')].filter(e => e.checked).map(e => e.value);
+    let descFigs = 0;
+    const wantFig = (name, f) => f.rows.length >= 2 && (document.querySelector('.plFig') ? picked.includes(name) : true) && descFigs < (FIGS[level] || FIGS.master)[0] && ++descFigs > 0;
+    // Questions ayant les mêmes réponses : un seul tableau.
+    const section = (names, title) => {
+      const groups = new Map();
+      names.forEach(v => { const L = num(v) ? [] : levels(v), k = L.length >= 2 && L.length <= 5 ? [...L].map(plain).sort().join('|') : `#${v}`; groups.set(k, [...(groups.get(k) || []), v]); });
+      groups.forEach(g => {
+        if (g.length < 2) return describe(g[0]);
+        const L = levels(g[0]), all = g.map(v => ({ v, f: freq(v) }));
+        sub(`${title} : réponses « ${L.join(' / ')} »`);
+        add(`${title} (${L.join(' / ')})`, ['Question', 'Effectif', ...L.map(l => `${l} n (%)`)], all.map(({ v, f }) => [v, f.total, ...L.map(l => { const r = f.rows.find(x => plain(x[0]) === plain(l)); return r ? `${r[1]} (${r[2]})` : '0'; })]), `montre, pour chaque question, ${all.map(({ v, f }) => `${v} : ${main(f.rows)}`).join(' ; ')}.`);
+        all.forEach(({ v, f }) => { if (picked.includes(v) && wantFig(v, f)) figure(`Répartition selon ${v}`, f.rows, `montre ${main(f.rows)}.`); });
+      });
+    };
     const describe = name => {
       sub(name);
       if (num(name)) { const q = stats(name); add(`Description de ${name}`, ['Effectif', 'Moyenne ± écart-type', 'Minimum', 'Maximum'], [[q.n, `${fr(q.m)} ± ${fr(q.sd)}`, fr(q.min), fr(q.max)]], `indique une moyenne de ${fr(q.m)} ± ${fr(q.sd)}.`); return; }
       const f = freq(name);
-      if (f.rows.length >= 2 && f.rows.length <= 4) figure(`Répartition selon ${name}`, f.rows, `montre ${main(f.rows)}.`);
+      if (wantFig(name, f) && f.rows.length <= 4) figure(`Répartition selon ${name}`, f.rows, `montre ${main(f.rows)}.`);
       else add(`Répartition selon ${name}`, ['Modalité', 'Effectif', 'Pourcentage'], f.rows.concat([['Total', f.total, '100,0']]), `montre ${main(f.rows)}.`);
     };
     // Un seul tableau récapitulatif pour les caractéristiques de la population.
@@ -391,7 +417,7 @@
     html += `<h1>${esc(val('noriaStudyTheme') || 'Résultats de l’étude')}</h1>`;
     if (level === 'doctorat') { part('Analyse statistique'); html += '<p contenteditable="true">Les variables qualitatives sont décrites par leurs effectifs et pourcentages, les variables quantitatives par la moyenne et l’écart-type. Les associations sont étudiées par le Khi-deux ou le test exact de Fisher, les tests de Mann-Whitney ou de Kruskal-Wallis et la corrélation de Spearman. Le seuil de signification est de 5 %.</p>'; }
     if (soc.length) { part('Caractéristiques des participants'); profile(soc); }
-    if (heads.length) { part('Description des variables étudiées'); heads.forEach(h => { const l = others.filter(f => titles[f] === h); if (bts) { sub(h); l.forEach(v => { const k = h3; describe(v); h3 = k; html = html.replace(`<h3 contenteditable="true">${h2}.${k + 1}. ${esc(v)}</h3>`, ''); }); } else l.forEach(describe); }); }
+    if (heads.length) { part('Description des variables étudiées'); heads.forEach(h => { const l = others.filter(f => titles[f] === h); if (bts) { sub(h); section(l, h); } else section(l, h); }); }
     const block = (title, factors, links) => {
     part(title);
     const f = freq(dv);
@@ -406,7 +432,7 @@
       ? res.flatMap(r => (r.ors && r.ors.length ? r.ors : [['-', '-', '-']]).map((o, i) => [i ? '' : r.f, ...o, i ? '' : r.weak ? '-' : pv(r.p), i ? '' : verdict_(r)]))
       : res.map(r => [r.f, r.name, r.weak ? '-' : pv(r.p), verdict_(r)]), `résume les croisements : ${res.filter(r => !r.weak && r.p < .05).map(r => r.f).join(', ') || 'aucun facteur'} ${res.filter(r => !r.weak && r.p < .05).length > 1 ? 'sont associés' : 'est associé'} à ${dv}.${ref(levels(dv).find(d => /^(oui|yes)$/.test(plain(d))) || levels(dv)[1])}`);
     if (bts) recap();
-    else { res.forEach(r => { sub(`${r.f} et ${dv}`); add(`${dv} selon ${r.f}`, r.head, r.rows, verdict(r) + (r.extra || '')); const names = (r.head || []).filter(t => / n \(%\)$/.test(t)).map(t => t.replace(/ n \(%\)$/, '')); if (!r.weak && r.p < .05 && names.length >= 2 && names.length <= 4 && r.rows.length <= 4) grouped(`${dv} selon ${r.f}`, names, r.rows, `compare les pourcentages de ${dv} selon ${r.f}.`); }); if (long) { sub('Synthèse'); recap(); } }
+    else { const top2 = res.filter(x => !x.weak && x.p < .05 && x.rows && x.rows.length <= 4).sort((a, b) => a.p - b.p).slice(0, (FIGS[level] || FIGS.master)[1]); res.forEach(r => { sub(`${r.f} et ${dv}`); add(`${dv} selon ${r.f}`, r.head, r.rows, verdict(r) + (r.extra || '')); const names = (r.head || []).filter(t => / n \(%\)$/.test(t)).map(t => t.replace(/ n \(%\)$/, '')); if (top2.includes(r) && names.length >= 2 && names.length <= 4 && r.rows.length <= 4) grouped(`${dv} selon ${r.f}`, names, r.rows, `compare les pourcentages de ${dv} selon ${r.f}.`); }); if (long) { sub('Synthèse'); recap(); } }
       adjusted(factors);
     };
     // Analyse ajustée : seulement si la variable est en deux classes et les effectifs suffisants.
@@ -426,6 +452,7 @@
         L.slice(1).forEach(l => terms.push({ f, l, ref: L[0], label: `${f} : ${l} (comparé à ${L[0]})`, x: i => cols[j][i] === l ? 1 : 0 }));
       });
       const y = keep.map(i => y0[i] === event ? 1 : 0), events = y.reduce((a, b) => a + b, 0), small = Math.min(events, y.length - events);
+      if (terms.length && !small) return no('aucune personne n’a répondu à toutes les questions choisies, ou un groupe est vide. Gardez 5 à 7 facteurs et retirez les questions posées seulement à certains répondants.');
       if (!terms.length || small < 10 * terms.length) return no(`trop peu de personnes pour analyser ces facteurs ensemble (${small} dans le plus petit groupe, au moins ${10 * terms.length} recommandées).`);
       const m = logistic(keep.map(i => [1, ...terms.map(t => t.x(i))]), y);
       if (!m) return no('les données ne permettent pas un calcul stable (un groupe très petit ou des facteurs redondants).');
@@ -505,7 +532,7 @@
       <label>Rédaction</label><select id="plAI"><option value="">Sans IA (gratuit)</option><option value="1">Avec IA (chimis)</option></select>
       <label>Variable dépendante (à valider)</label><select id="plDv"><option value="">— Choisissez la variable qui mesure le phénomène étudié —</option>${c.map(v => `<option value="${esc(v.name)}">${esc(v.name)}</option>`).join('')}</select>
       <button type="button" class="btn btn-secondary" id="plSuggest">Demander une proposition à l’IA (gratuit)</button><div id="plAdvice"></div><details id="plMulti"><summary>Mon étude a plusieurs objectifs</summary><p>Pour chaque objectif, dites ce que Noria doit faire. Si vous ne savez pas, demandez à votre encadreur.</p>${lines.map(t => `<div style="margin-bottom:8px"><b>${esc(t)}</b><select class="plType"><option value="one"${linkWords.test(plain(t)) ? '' : ' selected'}>Présenter un résultat</option><option value="links"${linkWords.test(plain(t)) ? ' selected' : ''}>Chercher les facteurs liés</option></select><select class="plObj" data-t="${esc(t)}"><option value="">Quelle colonne ?</option>${c.map(v => `<option>${esc(v.name)}</option>`).join('')}</select></div>`).join('')}</details>
-      <p>Variables et grands titres (modifiables) :</p>${usable.map(v => `<div style="display:flex;gap:6px"><label style="flex:1"><input type="checkbox" class="plVar" value="${esc(v.name)}" style="width:auto"> ${esc(v.name)}</label><input class="plHead" value="${esc(head(v.name))}" style="flex:1"></div>`).join('')}
+      <p>Variables et grands titres (modifiables) :</p>${usable.map(v => `<div style="display:flex;gap:6px"><label style="flex:1"><input type="checkbox" class="plVar" value="${esc(v.name)}" style="width:auto"> ${esc(v.name)}</label><label title="Garder en figure"><input type="checkbox" class="plFig" value="${esc(v.name)}" style="width:auto"> Figure</label><input class="plHead" value="${esc(head(v.name))}" style="flex:1"></div>`).join('')}
       <button class="btn btn-secondary" id="plTitles">Proposer les titres avec l’IA (3 chimis)</button> <button class="btn btn-primary" id="plGo">Produire les résultats</button><p id="plMsg"></p><div id="plOut"></div>`;
     const boxes = [...document.querySelectorAll('.plVar')];
     if (typed.length > 1 || preset) $('plMulti').open = true;
@@ -560,6 +587,15 @@
       } catch (e) { $('plMsg').textContent = e.message; }
       $('plTitles').disabled = false;
     };
+    // Précoche les figures selon le niveau (maximums, pas des quotas).
+    $('plMode').insertAdjacentHTML('afterend', '<p id="plFigInfo" style="font-size:.9em"></p>');
+    const preFig = () => {
+      const [max, cmp, name] = FIGS[$('plMode').value] || FIGS.master;
+      $('plFigInfo').textContent = `${name} : jusqu’à ${max} figures descriptives, ${cmp} comparaison(s) et la figure de la variable dépendante. Cochez « Figure » pour choisir ; suivez le guide de votre école.`;
+      document.querySelectorAll('.plFig').forEach(e => { e.checked = false; });
+      [...document.querySelectorAll('.plFig')].map(e => { const x = DATA.map(r => r[e.value]).filter(v => !noriaIsMissing(v)), c = {}; x.forEach(v => c[v] = (c[v] || 0) + 1); const n = Object.values(c); return { e, score: n.length >= 2 && n.length <= 5 && x.length > DATA.length * .7 ? -n.reduce((a, k) => a + k / x.length * Math.log(k / x.length), 0) / Math.log(n.length) : 0 }; }).filter(o => o.score).sort((a, b) => b.score - a.score).slice(0, max).forEach(o => o.e.checked = true);
+    };
+    $('plMode').addEventListener('change', preFig); preFig();
     refsUI();
     $('plGo').onclick = async () => {
       const level = $('plMode').value, mode = level === 'master' || level === 'doctorat' ? 'detail' : 'court', dv = $('plDv').value, useAI = !!$('plAI').value;
@@ -612,8 +648,8 @@
       $('plDl').disabled = true;
       try {
         $('plMsg').textContent = 'Rédaction de la discussion et de la conclusion…';
-        await writeSections(await window.auth.currentUser.getIdToken(), level, refList());
-        $('plMsg').textContent = summary + ' Discussion et conclusion ajoutées.';
+        const wrong = await writeSections(await window.auth.currentUser.getIdToken(), level, refList());
+        $('plMsg').textContent = summary + ' Discussion et conclusion ajoutées.' + (wrong.length ? ` ⚠️ Chiffres absents des tableaux, à corriger : ${wrong.join(' ; ')}` : '');
       } catch (e) { $('plMsg').textContent = `${summary} Discussion ou conclusion non rédigée : ${e.message}`; }
       $('plDl').disabled = false;
       $('plGo').disabled = false;
