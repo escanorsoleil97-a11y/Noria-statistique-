@@ -225,6 +225,8 @@
     for (const m of results.matchAll(re)) { pairs.add(`${n(m[2])}-${n(m[3])}`); if (m[1]) triples.add(`${n(m[1])}|${n(m[2])}-${n(m[3])}`); }
     return [...text.matchAll(re)].filter(m => { const p = `${n(m[2])}-${n(m[3])}`; return !pairs.has(p) || (m[1] && !triples.has(`${n(m[1])}|${p}`)); }).map(m => m[0]);
   };
+  const wantsScore = text => /\bscores?\b|niveaux? (global )?(de |des |d['’])(connaissances?|pratiques?|attitudes?|acc[èe]s|satisfaction)|(évaluer|mesurer|déterminer) les (connaissances|attitudes|pratiques)/i.test(text);
+  let notScore = false;
   const extractRefs = text => {
     const lines = String(text || '').split('\n').map(l => l.trim());
     let start = -1;
@@ -291,7 +293,7 @@
     if (refs.length) doc.insertAdjacentHTML('beforeend', `<h2>Références bibliographiques</h2>${refs.map((r, i) => `<p class="ref" style="padding-left:1.27cm;text-indent:-1.27cm">${i + 1}. ${esc(r)}</p>`).join('')}`);
     return wrong;
   }
-  root.__plExtractRefs = extractRefs; root.__plCheck = wrongNumbers; root.__plRefs = uniqueRefs;
+  root.__plExtractRefs = extractRefs; root.__plWants = wantsScore; root.__plCheck = wrongNumbers; root.__plRefs = uniqueRefs;
 
   const FIGS = { bts: [3, 0, 'BTS'], licence: [4, 1, 'Licence'], master: [5, 2, 'Master'], doctorat: [6, 3, 'Doctorat'] };
   function document_(dv, factors, titles, level, objs) {
@@ -417,7 +419,7 @@
     html += `<h1>${esc(val('noriaStudyTheme') || 'Résultats de l’étude')}</h1>`;
     if (level === 'doctorat') { part('Analyse statistique'); html += '<p contenteditable="true">Les variables qualitatives sont décrites par leurs effectifs et pourcentages, les variables quantitatives par la moyenne et l’écart-type. Les associations sont étudiées par le Khi-deux ou le test exact de Fisher, les tests de Mann-Whitney ou de Kruskal-Wallis et la corrélation de Spearman. Le seuil de signification est de 5 %.</p>'; }
     if (soc.length) { part('Caractéristiques des participants'); profile(soc); }
-    if (heads.length) { part('Description des variables étudiées'); heads.forEach(h => { const l = others.filter(f => titles[f] === h); if (bts) { sub(h); section(l, h); } else section(l, h); }); }
+    if (heads.length) { part('Description des variables étudiées'); heads.forEach(h => { sub(h); const k = h3, mark = html.length; section(others.filter(f => titles[f] === h), h); h3 = k; html = html.slice(0, mark) + html.slice(mark).replace(/<h3[^>]*>[\s\S]*?<\/h3>/g, ''); }); }
     const block = (title, factors, links) => {
     part(title);
     const f = freq(dv);
@@ -597,19 +599,33 @@
     };
     $('plMode').addEventListener('change', preFig); preFig();
     // Reprend le dernier score créé comme variable dépendante (classe d'abord).
-    const made = Object.values(root.__noriaScores || {}).pop(), target = made && [made.level, made.score].find(x => x && [...$('plDv').options].some(o => o.value === x));
+    const made = Object.values(root.__noriaScores || {}).pop(), target = made && [made.level, `${made.score} (classe)`, made.score].find(x => x && [...$('plDv').options].some(o => o.value === x));
     if (target) {
       $('plDv').value = target; $('plDv').onchange();
       $('plDv').insertAdjacentHTML('afterend', `<p style="padding:8px;border-radius:8px;background:#dcfce7;color:#166534">Score créé, choisi comme variable dépendante : <b>${esc(target)}</b>. Vous pouvez en choisir une autre.</p>`);
     }
     $('plAI').insertAdjacentHTML('afterend', '<p style="font-size:.9em">La discussion, la conclusion et les recommandations sont rédigées seulement avec « Avec IA (chimis) ».</p>');
     refsUI();
+    // Une seule réponse : le score retenu, ou le score à créer, sinon la proposition de l'IA.
+    const hideAI = () => { if ($('plSuggest')) $('plSuggest').style.display = 'none'; if ($('plAdvice')) $('plAdvice').textContent = ''; };
+    const showAI = () => { if ($('plSuggest')) $('plSuggest').style.display = ''; };
+    const asked = wantsScore(['noriaStudyTheme', 'noriaGeneralObjective', 'noriaSpecificObjectives'].map(val).join(' '));
+    const needScore = !made && !notScore && (asked || (root.noriaScoreSheet && root.noriaScoreSheet().length > 0));
+    if (target) hideAI();
+    else if (needScore) {
+      hideAI();
+      const any = root.noriaQuestions && root.noriaQuestions().length > 1;
+      $('plDv').insertAdjacentHTML('afterend', `<div id="plNeed" style="padding:10px;border-radius:8px;background:#fef3c7;color:#92400e"><b>Créez d’abord le score.</b><p>${any ? 'Validez la fiche « Score possible » plus bas, ou cochez vous-même les questions.' : 'Aucune question de votre base ne semble permettre de le construire : vérifiez votre fichier.'}</p>${any ? '<button type="button" id="plKnow">Il y a des bonnes réponses</button> <button type="button" id="plView">Avis ou fréquences</button> ' : ''}<button type="button" id="plNoScore">Ce n’est pas un score</button></div>`);
+      if (any) { $('plKnow').onclick = () => root.noriaStartScore(); $('plView').onclick = () => root.noriaPrepareScore([], 'attitudes'); }
+      $('plNoScore').onclick = () => { notScore = true; $('plNeed').remove(); showAI(); };
+    }
     $('plGo').onclick = async () => {
       const level = $('plMode').value, mode = level === 'master' || level === 'doctorat' ? 'detail' : 'court', dv = $('plDv').value, useAI = !!$('plAI').value;
       const picks = [...document.querySelectorAll('.plObj')], types = [...document.querySelectorAll('.plType')];
       const chosenObjs = picks.map((e, k) => ({ text: e.dataset.t, v: e.value, links: types[k].value === 'links' })).filter(o => o.v);
       const objs = chosenObjs.length ? picks.map((e, k) => ({ text: e.dataset.t, v: e.value, links: types[k].value === 'links' })).filter(o => o.v || typed.includes(o.text)) : null, skipped = objs ? picks.filter((e, k) => !e.value && (typed.includes(e.dataset.t) || types[k].value === 'links')).map(e => e.dataset.t) : [];
       if (skipped.length && !confirm(`Ces objectifs n’ont pas de colonne et ne seront pas traités : ${skipped.join(' ; ')}. Continuer ?`)) return;
+      if ($('plNeed') && !chosenObjs.length && !confirm('Votre étude semble demander un score, pas encore créé. Continuer avec une seule variable ?')) return;
       if (!objs && !dv) return alert('Choisissez d’abord la variable dépendante.');
       const factors = boxes.filter(i => i.checked && (objs || i.value !== dv)).map(i => i.value);
       const heads = [...document.querySelectorAll('.plHead')];
