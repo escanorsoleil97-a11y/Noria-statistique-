@@ -22,6 +22,7 @@ function safe(text, source) {
 }
 
 exports.handler = async (event) => {
+  const t0 = Date.now(); // le délai compte dès l'arrivée de la demande (connexion et débit compris)
   if (event.httpMethod !== 'POST') return out(405, { error: 'Méthode non autorisée' });
   let uid, b;
   try { uid = (await admin.auth().verifyIdToken((event.headers.authorization || '').replace('Bearer ', ''), true)).uid; }
@@ -44,7 +45,7 @@ Réponds uniquement en JSON : {"items":[{"id":0,"text":"..."}]}`;
   const d = await credits.debit(uid, { cost: COST[mode], actionType: 'interpretation', purpose: 'direct' });
   if (!d.ok) return out(d.status || 402, { error: d.code === 'insufficient' ? 'Chimis insuffisants.' : (d.message || 'Débit impossible.') });
   try {
-    const r = await ai.cascade(prompt, { maxTokens: 1800, deadline: ai.deadline(8500) });
+    const r = await ai.cascade(prompt, { maxTokens: 1800, deadline: ai.deadline(Math.max(1000, 8000 - (Date.now() - t0))) });
     const j = JSON.parse(r.text.slice(r.text.indexOf('{'), r.text.lastIndexOf('}') + 1));
     const good = (j.items || []).filter(x => { const src = items.find(i => i.id === x.id); return src && safe(x.text, src.text); });
     // Moins de la moitié des textes valides : la partie est remboursée.

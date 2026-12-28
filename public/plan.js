@@ -237,6 +237,14 @@
     return out.slice(0, 60);
   };
   const refList = () => (($('plRefs') || {}).value || '').split('\n').map(l => l.trim()).filter(Boolean);
+  async function quotaUI() {
+    try {
+      const res = await fetch('/.netlify/functions/exportWord', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await window.auth.currentUser.getIdToken() }, body: '{"status":true}' });
+      const d = await res.json(), m = $('plQuota');
+      if (!res.ok || !m) return;
+      m.textContent = d.unlimited ? 'Compte administrateur : Word illimité.' : d.quota ? `Il vous reste ${d.remaining} nouveau(x) projet(s) sur ${d.quota}.` : 'Votre compte n’inclut pas le Word actuellement.';
+    } catch (e) { /* le compteur est facultatif : le serveur vérifie au téléchargement */ }
+  }
   function refsUI() {
     if ($('plRefs') || !$('plGo')) return;
     const known = (root._discReferences && root._discReferences.length ? root._discReferences : extractRefs(root.__noriaDocText));
@@ -620,6 +628,8 @@
     }
     $('plAI').insertAdjacentHTML('afterend', '<p style="font-size:.9em">La discussion, la conclusion et les recommandations sont rédigées seulement avec « Avec IA (chimis) ».</p>');
     $('plGo').insertAdjacentHTML('beforebegin', `<fieldset style="margin:10px 0"><legend>Mise en forme du Word</legend><label>Police <select id="plFont"><option>Times New Roman</option><option>Arial</option><option>Calibri</option></select></label> <label>Taille <select id="plSize"><option>11</option><option selected>12</option><option>13</option><option>14</option></select></label> <label>Interligne <select id="plLine"><option value="1">Simple</option><option value="1.15">1,15</option><option value="1.5" selected>1,5</option><option value="2">Double</option></select></label></fieldset>`);
+    $('plGo').insertAdjacentHTML('beforebegin', '<p style="padding:10px;border-radius:8px;background:#eff6ff;color:#1e3a8a">Word inclus dès Standard. Projets par an : Standard 1, Avancé 2, Professionnel 4, Premium 10 (Institution : 2 par compte). Jusqu’à 10 versions par projet. L’écran reste accessible sans ce droit.<br><b id="plQuota" role="status"></b></p>');
+    quotaUI();
     refsUI();
     // Une seule réponse : le score retenu, ou le score à créer, sinon la proposition de l'IA.
     const hideAI = () => { if ($('plSuggest')) $('plSuggest').style.display = 'none'; if ($('plAdvice')) $('plAdvice').textContent = ''; };
@@ -662,6 +672,7 @@
           const res = await fetch('/.netlify/functions/exportWord', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await window.auth.currentUser.getIdToken() }, body: JSON.stringify({ blocks, style: { font: ($('plFont') || {}).value, size: +($('plSize') || {}).value, line: +($('plLine') || {}).value } }) });
           const d = await res.json().catch(() => ({}));
           if (!res.ok || !d.file) throw new Error(d.error || `erreur ${res.status}`);
+          quotaUI();
           const a = document.createElement('a');
           a.href = URL.createObjectURL(new Blob([Uint8Array.from(atob(d.file), c => c.charCodeAt(0))], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }));
           a.download = 'resultats.docx';
