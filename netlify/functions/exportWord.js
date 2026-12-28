@@ -15,12 +15,28 @@ const alike = (a, b) => { const s = new Set(b), n = a.filter(x => s.has(x)).leng
 
 const periodOf = (plan, data) => `${plan}|${JSON.stringify(data.planExpiry || '')}`;
 
+// Même présentation qu'à l'écran : en-tête coloré, lignes alternées, p < 0,05 en rouge.
+function table(all, st, size) {
+  const rows = all.slice(0, 200).map(r => r.slice(0, 12).map(String));
+  const hex = (v, d) => /^#[0-9a-f]{6}$/i.test(v || '') ? v.slice(1) : d;
+  const head = hex(st.head, '1F4E79'), text = hex(st.text, 'FFFFFF');
+  const lens = rows[0].map((_, j) => Math.min(30, Math.max(6, ...rows.map(r => (r[j] || '').length))));
+  const total = lens.reduce((a, b) => a + b, 0), widths = lens.map(n => Math.floor(9000 * n / total));
+  const sig = (h, v) => /^p( ajusté)?$/i.test(h) && (v.startsWith('<') || (/^0,\d+$/.test(v) && +v.replace(',', '.') < 0.05));
+  const edge = { style: 'single', size: 4, color: 'C7D2E5' };
+  return new docx.Table({ width: { size: widths.reduce((a, b) => a + b, 0), type: docx.WidthType.DXA }, columnWidths: widths, rows: rows.map((r, i) => new docx.TableRow({ tableHeader: !i, cantSplit: true, children: r.map((c, j) => new docx.TableCell({
+    width: { size: widths[j], type: docx.WidthType.DXA }, borders: { top: edge, bottom: edge, left: edge, right: edge }, margins: { top: 60, bottom: 60, left: 100, right: 100 },
+    shading: { fill: !i ? head : i % 2 ? 'FFFFFF' : 'EEF3FA', type: 'clear', color: 'auto' },
+    children: [new docx.Paragraph({ alignment: j ? 'center' : 'left', spacing: { line: 240 }, children: [new docx.TextRun({ text: c, bold: !i, size: (size - 1) * 2, color: !i ? text : sig(rows[0][j] || '', c) ? 'C00000' : '111111' })] })]
+  })) })) });
+}
+
 function build(blocks, st = {}) {
   const font = ['Times New Roman', 'Arial', 'Calibri'].includes(st.font) ? st.font : 'Times New Roman';
   const size = [11, 12, 13, 14].includes(st.size) ? st.size : 12, line = [1, 1.15, 1.5, 2].includes(st.line) ? st.line : 1.5;
   const H = { h1: docx.HeadingLevel.TITLE, h2: docx.HeadingLevel.HEADING_1, h3: docx.HeadingLevel.HEADING_2 };
   const children = blocks.map(b => {
-    if (b.t === 'table') return new docx.Table({ width: { size: 100, type: docx.WidthType.PERCENTAGE }, rows: b.rows.slice(0, 200).map((r, i) => new docx.TableRow({ children: r.slice(0, 12).map((c, j) => new docx.TableCell({ children: [new docx.Paragraph({ spacing: { line: 240 }, children: [new docx.TextRun({ text: String(c), bold: !i, color: (b.red || []).includes(`${i}:${j}`) ? 'C00000' : undefined, size: (size - 1) * 2 })] })] })) })) });
+    if (b.t === 'table') return table(b.rows, st, size);
     if (b.t === 'img') return new docx.Paragraph({ alignment: 'center', children: [new docx.ImageRun({ data: Buffer.from(String(b.data).split(',')[1] || '', 'base64'), transformation: { width: Math.min(b.w || 450, 450), height: Math.round((b.h || 300) * Math.min(1, 450 / (b.w || 450))) } })] });
     return new docx.Paragraph({ heading: H[b.t], alignment: b.t === 'cap' || b.t === 'h1' ? 'center' : b.t === 'p' ? 'both' : 'left', keepNext: b.t === 'cap', spacing: { before: 120, after: 120 }, indent: b.t === 'ref' ? { left: 720, hanging: 720 } : undefined, children: [new docx.TextRun({ text: String(b.text || ''), bold: b.t === 'cap' })] });
   });

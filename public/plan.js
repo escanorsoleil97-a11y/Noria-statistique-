@@ -242,13 +242,13 @@
     for (const l of lines.slice(start + 1)) { if (/^([\divx]+[.)]?\s*)?annexes?\b/i.test(l)) break; if (l.length > 25) out.push(l); }
     return out.slice(0, 60);
   };
-  const refList = () => (($('plRefs') || {}).value || '').split('\n').map(l => l.trim()).filter(Boolean);
+  const refList = () => (($('plRefs') || {}).value || '').split('\n').map(l => l.trim()).filter(l => l && !/^#|^(références|bibliographie)( bibliographiques)?\s*:?$/i.test(l));
   async function quotaUI() {
     try {
       const res = await fetch('/.netlify/functions/exportWord', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await window.auth.currentUser.getIdToken() }, body: '{"status":true}' });
       const d = await res.json(), m = $('plQuota');
       if (!res.ok || !m) return;
-      m.textContent = d.unlimited ? 'Compte administrateur : Word illimité.' : d.quota ? `Il vous reste ${d.remaining} nouveau(x) projet(s) sur ${d.quota}.` : 'Votre compte n’inclut pas le Word actuellement.';
+      m.textContent = d.unlimited ? '' : d.quota ? `Il vous reste ${d.remaining} nouveau(x) projet(s) sur ${d.quota}.` : 'Votre compte n’inclut pas le Word actuellement.';
     } catch (e) { /* le compteur est facultatif : le serveur vérifie au téléchargement */ }
   }
   function refsUI() {
@@ -458,9 +458,9 @@
     part(`Facteurs associés à la variable « ${dv} »`);
     const hasOR = res.some(r => r.ors && r.ors.length), ref = D => hasOR ? ` L’OR brut porte sur la réponse « ${D} ».${res.some(r => (r.ors || []).some(o => o.join(' ').includes('*'))) ? ' * : case nulle corrigée (0,5).' : ''}` : '';
     const verdict_ = r => r.weak ? 'Effectifs insuffisants' : r.p < .05 ? 'Significatif' : 'Non significatif';
-    const recap = () => add(`Synthèse des associations avec ${dv}`, hasOR ? ['Facteur', 'Comparaison', 'OR brut', 'IC 95 %', 'p', 'Conclusion'] : ['Facteur', 'Test', 'p', 'Conclusion'], hasOR
-      ? res.flatMap(r => (r.ors && r.ors.length ? r.ors : [['-', '-', '-']]).map((o, i) => [i ? '' : r.f, ...o, i ? '' : r.weak ? '-' : pv(r.p), i ? '' : verdict_(r)]))
-      : res.map(r => [r.f, r.name, r.weak ? '-' : pv(r.p), verdict_(r)]), `résume les croisements : ${res.filter(r => !r.weak && r.p < .05).map(r => r.f).join(', ') || 'aucun facteur'} ${res.filter(r => !r.weak && r.p < .05).length > 1 ? 'sont associés' : 'est associé'} à ${dv}.${ref(levels(dv).find(d => /^(oui|yes)$/.test(plain(d))) || levels(dv)[1])}`);
+    const recap = () => add(`Synthèse des associations avec ${dv}`, hasOR ? ['Facteur', 'Comparaison', 'OR brut', 'IC 95 %', 'p'] : ['Facteur', 'Test', 'p'], hasOR
+      ? res.flatMap(r => (r.ors && r.ors.length ? r.ors : [['-', '-', '-']]).map((o, i) => [i ? '' : r.f, ...o, i ? '' : r.weak ? '-' : pv(r.p)]))
+      : res.map(r => [r.f, r.name, r.weak ? '-' : pv(r.p)]), `résume les croisements : ${res.filter(r => !r.weak && r.p < .05).map(r => r.f).join(', ') || 'aucun facteur'} ${res.filter(r => !r.weak && r.p < .05).length > 1 ? 'sont associés' : 'est associé'} à ${dv}.${ref(levels(dv).find(d => /^(oui|yes)$/.test(plain(d))) || levels(dv)[1])}`);
     if (bts) recap();
     else { const top2 = res.filter(x => !x.weak && x.p < .05 && x.rows && x.rows.length <= 4).sort((a, b) => a.p - b.p).slice(0, (FIGS[level] || FIGS.master)[1]); res.forEach(r => { sub(`${r.f} et ${dv}`); add(`${dv} selon ${r.f}`, r.head, r.rows, verdict(r) + (r.extra || '')); const names = (r.head || []).filter(t => / n \(%\)$/.test(t)).map(t => t.replace(/ n \(%\)$/, '')); if (top2.includes(r) && names.length >= 2 && names.length <= 4 && r.rows.length <= 4) grouped(`${dv} selon ${r.f}`, names, r.rows, `compare les pourcentages de ${dv} selon ${r.f}.`); }); if (long) { sub('Synthèse'); recap(); } }
       adjusted(factors);
@@ -597,7 +597,7 @@
       <label>Variable dépendante (à valider)</label><select id="plDv"><option value="">— Choisissez la variable qui mesure le phénomène étudié —</option>${c.map(v => `<option value="${esc(v.name)}">${esc(v.name)}</option>`).join('')}</select>
       <button type="button" class="btn btn-secondary" id="plSuggest">Demander une proposition à l’IA (gratuit)</button><div id="plAdvice"></div><details id="plMulti"><summary>Mon étude a plusieurs objectifs</summary><p>Pour chaque objectif, dites ce que Noria doit faire. Si vous ne savez pas, demandez à votre encadreur.</p>${lines.map(t => `<div style="margin-bottom:8px"><b>${esc(t)}</b><select class="plType"><option value="one"${linkWords.test(plain(t)) ? '' : ' selected'}>Présenter un résultat</option><option value="links"${linkWords.test(plain(t)) ? ' selected' : ''}>Chercher les facteurs liés</option></select><select class="plObj" data-t="${esc(t)}"><option value="">Quelle colonne ?</option>${c.map(v => `<option>${esc(v.name)}</option>`).join('')}</select></div>`).join('')}</details>
       <p>Variables et grands titres (modifiables) :</p>${usable.map(v => `<div style="display:flex;gap:6px"><label style="flex:1"><input type="checkbox" class="plVar" value="${esc(v.name)}" style="width:auto"> ${esc(v.name)}</label><label title="Garder en figure"><input type="checkbox" class="plFig" value="${esc(v.name)}" style="width:auto"> Figure</label><input class="plHead" value="${esc(head(v.name))}" style="flex:1"></div>`).join('')}
-      <button class="btn btn-secondary" id="plTitles">Proposer les titres avec l’IA (3 chimis)</button> <button class="btn btn-primary" id="plGo">Produire les résultats</button><p id="plMsg"></p><div id="plOut"></div>`;
+      <button class="btn btn-primary" id="plTitles">Proposer les titres avec l’IA (3 chimis)</button> <button class="btn btn-primary" id="plGo">Produire les résultats</button><p id="plMsg"></p><div id="plOut"></div>`;
     const boxes = [...document.querySelectorAll('.plVar')];
     if (typed.length > 1 || preset) $('plMulti').open = true;
     // Thème sur l'IMC et aucun objectif saisi : proposer les croisements, à confirmer.
@@ -708,7 +708,7 @@
             blocks.push({ t: c === 'cap' || c === 'ref' ? c : ({ H1: 'h1', H2: 'h2', H3: 'h3' })[el.tagName] || 'p', text: el.textContent });
           };
           [...$('plDoc').children].forEach(walk);
-          const res = await fetch('/.netlify/functions/exportWord', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await window.auth.currentUser.getIdToken() }, body: JSON.stringify({ blocks, style: (k => ({ font: k('noriaWordFont') || 'Times New Roman', size: +(k('noriaWordSize') || 11), line: +(k('noriaWordLine') || 1) }))(k => { try { return localStorage.getItem(k); } catch (e) { return null; } }) }) });
+          const res = await fetch('/.netlify/functions/exportWord', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await window.auth.currentUser.getIdToken() }, body: JSON.stringify({ blocks, style: (k => ({ head: colors().head, text: colors().text, font: k('noriaWordFont') || 'Times New Roman', size: +(k('noriaWordSize') || 11), line: +(k('noriaWordLine') || 1) }))(k => { try { return localStorage.getItem(k); } catch (e) { return null; } }) }) });
           const d = await res.json().catch(() => ({}));
           if (!res.ok || !d.file) throw new Error(d.error || `erreur ${res.status}`);
           quotaUI();
@@ -739,7 +739,7 @@
           (await res.json()).items.forEach(x => { blocks[x.id].querySelector('.it').textContent += ' ' + x.text; done++; });
         }
       } catch (e) { error = e.message; }
-      $('plMsg').textContent = (error ? `Problème : ${error} ` : '') + `${done} texte(s) rédigé(s) par l’IA sur ${blocks.length}. Les autres gardent la phrase automatique. Relisez avant d’exporter.`;
+      $('plMsg').textContent = (error ? `Problème : ${error} ` : '') + `${done} texte(s) rédigé(s) par l’IA sur ${blocks.length}. ${done < blocks.length ? 'Les autres gardent la phrase automatique. ' : ''}Relisez avant d’exporter.`;
       const summary = (tooMany ? 'Trop de tableaux pour rédiger chaque interprétation : les phrases automatiques sont gardées. ' : '') + $('plMsg').textContent;
       $('plDl').disabled = true;
       try {
