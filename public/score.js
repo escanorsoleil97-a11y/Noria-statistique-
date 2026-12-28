@@ -114,7 +114,7 @@
   }
   function question(S, i) {
     if (i >= S.q.length) return rules(S);
-    const col = S.q[i], a = S.a[col] = S.a[col] || { good: [], multi: DATA.some(r => /[;|]/.test(String(r[col]))), group: '' };
+    const col = S.q[i], a = S.a[col] = S.a[col] || { good: [], multi: DATA.some(r => /[;|]/.test(String(r[col]))) || (DATA.some(r => String(r[col]).includes(',')) && options(col, true).length < options(col).length), group: '' };
     step(`Question ${i + 1} sur ${S.q.length} : quelle réponse est juste ?`, `<p><b>${h(col)}</b></p><div id="sc_o">${boxes([...new Set(options(col, a.multi).concat(a.good))], a.good)}</div>
       <input id="sc_other" placeholder="La bonne réponse n’est pas dans la liste">
       <label style="display:block"><input type="checkbox" id="sc_multi"${a.multi ? ' checked' : ''}> Une case contient plusieurs réponses</label>
@@ -168,7 +168,7 @@
     if (type === 'connaissances') choose({ q: cols, a: Object.fromEntries(Object.entries(key || {}).map(([c, v]) => [c, { good: [v], multi: false, group: '' }])) }); else grid({ q: cols, a: {}, p: {}, inv: inv || [], name: name || 'Score' });
     card.scrollIntoView();
   };
-  root.noriaQuestions = () => usable().map(n => ({ n, o: options(n).slice(0, 7) })).filter(v => v.o.length > 1 && v.o.length < 7).slice(0, 100);
+  root.noriaQuestions = () => usable().map(n => { const o = options(n, true); return { n, o: o.map(x => x.slice(0, 60)), m: o.length < options(n).length }; }).filter(v => v.o.length > 1 && v.o.length <= 12).slice(0, 30);
 
   // ---------- attitudes et pratiques ----------
   function grid(S) {

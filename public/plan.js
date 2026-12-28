@@ -245,8 +245,14 @@
     const card = s => {
       const box = document.createElement('div');
       box.style.cssText = 'border:1px solid #93c5fd;border-radius:8px;padding:10px;margin:12px 0';
-      box.innerHTML = `<b>Score possible : ${esc(s.type)}</b><p>Questions : ${esc(s.cols.join(' ; '))}</p><p>Barème proposé : ${esc(s.scale)}. Notez à l’envers les questions négatives.</p><p></p><label>Seuil « bon » (score égal ou supérieur), selon votre protocole. Vide : pas de classes. <input type="text" inputmode="decimal" placeholder="ex. 70%" value="${esc(s.cut || '')}" style="width:90px"></label>${s.faults.length ? `<p>Fautes probables : ${esc(s.faults.map(f => f.text).join(', '))}</p>` : ''}<button type="button">Préparer ce score</button>`;
-      box.querySelector('button').onclick = () => { root.__noriaCut = box.querySelector('input').value; root.noriaPrepareScore(s.cols, /^connaissances/.test(s.type) ? 'connaissances' : s.type, s.nom, s.inv, s.key); };
+      box.innerHTML = `<b>Score possible : ${esc(s.type)}</b><p>Variables (décochez celles à retirer) :</p>${s.cols.map(c => `<label style="display:block"><input type="checkbox" data-q value="${esc(c)}" checked style="width:auto"> ${esc(c)}</label>`).join('')}<p>Barème proposé : ${esc(s.scale)}. Notez à l’envers les questions négatives.</p><p></p><label>Seuil « bon » (score égal ou supérieur), selon votre protocole. Vide : pas de classes. <input type="text" inputmode="decimal" placeholder="ex. 70%" value="${esc(s.cut || '')}" style="width:90px"></label>${s.faults.length ? `<p>Fautes probables : ${esc(s.faults.map(f => f.text).join(', '))}</p>` : ''}<label style="display:block">Utiliser <select data-use><option value="class">Score classé (oui / non) : facteurs associés, OR</option><option value="num">Score (nombre) : décrire et comparer</option></select></label><button type="button">Préparer ce score</button>`;
+      box.querySelector('button').onclick = () => {
+        const cols = [...box.querySelectorAll('[data-q]:checked')].map(e => e.value), use = box.querySelector('[data-use]').value, cut = box.querySelector('input[type=text]').value.trim();
+        if (cols.length < 2) return alert('Gardez au moins deux variables.');
+        if (use === 'class' && !cut) return alert('Indiquez le seuil (protocole ou encadreur), ou choisissez « Score (nombre) ».');
+        root.__noriaPrefer = use; root.__noriaCut = use === 'class' ? cut : '';
+        root.noriaPrepareScore(cols, /^connaissances/.test(s.type) ? 'connaissances' : s.type, s.nom, s.inv, s.key);
+      };
       $('plGo').before(box);
     };
     sheets.forEach(card);
@@ -256,9 +262,17 @@
       b.onclick = async () => {
         b.disabled = true; b.textContent = 'Analyse en cours…';
         try {
-          const res = await fetch('/.netlify/functions/scoreSheet', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await window.auth.currentUser.getIdToken() }, body: JSON.stringify({ theme: val('noriaStudyTheme'), objectives: val('noriaSpecificObjectives'), variables: root.noriaQuestions() }) });
-          const d = await res.json().catch(() => ({}));
-          if (!res.ok || !d.scores) throw new Error(d.error || `erreur ${res.status}`);
+          const body = JSON.stringify({ theme: val('noriaStudyTheme').slice(0, 300), objectives: val('noriaSpecificObjectives').slice(0, 800), variables: root.noriaQuestions() });
+          // Réponse mémorisée : pas de nouvel appel tant que le thème et les questions ne changent pas.
+          let h = 0; for (const c of body) h = (h * 31 + c.charCodeAt(0)) | 0;
+          const key = `noriaScoreIA:${h}:${body.length}`; let d = null;
+          try { d = JSON.parse(localStorage.getItem(key)); } catch (e) {}
+          if (!d) {
+            const res = await fetch('/.netlify/functions/scoreSheet', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await window.auth.currentUser.getIdToken() }, body });
+            d = await res.json().catch(() => ({}));
+            if (!res.ok || !d.scores) throw new Error(d.error || `erreur ${res.status}`);
+            try { localStorage.setItem(key, JSON.stringify(d)); } catch (e) {}
+          }
           d.scores.forEach(x => card({ type: x.type, nom: x.nom, cols: x.questions, inv: x.negatives, key: x.corrige, cut: x.seuil ? `${x.seuil}%` : '', faults: [], scale: `${x.raison} Barème à confirmer.${Object.keys(x.corrige || {}).length ? ' Corrigé proposé par l’IA : vérifiez chaque question.' : ''}${x.seuil ? ' Seuil proposé par l’IA, à confirmer avec votre protocole.' : ''}` }));
           b.textContent = d.scores.length ? 'Propositions de l’IA affichées : à vérifier' : 'L’IA ne propose aucun score';
         } catch (e) { b.disabled = false; b.textContent = `IA indisponible (${e.message}). Réessayer`; }
@@ -599,12 +613,13 @@
     };
     $('plMode').addEventListener('change', preFig); preFig();
     // Reprend le dernier score créé comme variable dépendante (classe d'abord).
-    const made = Object.values(root.__noriaScores || {}).pop(), target = made && [made.level, `${made.score} (classe)`, made.score].find(x => x && [...$('plDv').options].some(o => o.value === x));
+    const made = Object.values(root.__noriaScores || {}).pop(), target = made && (root.__noriaPrefer === 'num' ? [made.score] : [made.level, `${made.score} (classe)`, made.score]).find(x => x && [...$('plDv').options].some(o => o.value === x));
     if (target) {
       $('plDv').value = target; $('plDv').onchange();
       $('plDv').insertAdjacentHTML('afterend', `<p style="padding:8px;border-radius:8px;background:#dcfce7;color:#166534">Score créé, choisi comme variable dépendante : <b>${esc(target)}</b>. Vous pouvez en choisir une autre.</p>`);
     }
     $('plAI').insertAdjacentHTML('afterend', '<p style="font-size:.9em">La discussion, la conclusion et les recommandations sont rédigées seulement avec « Avec IA (chimis) ».</p>');
+    $('plGo').insertAdjacentHTML('beforebegin', `<fieldset style="margin:10px 0"><legend>Mise en forme du Word</legend><label>Police <select id="plFont"><option>Times New Roman</option><option>Arial</option><option>Calibri</option></select></label> <label>Taille <select id="plSize"><option>11</option><option selected>12</option><option>13</option><option>14</option></select></label> <label>Interligne <select id="plLine"><option value="1">Simple</option><option value="1.15">1,15</option><option value="1.5" selected>1,5</option><option value="2">Double</option></select></label></fieldset>`);
     refsUI();
     // Une seule réponse : le score retenu, ou le score à créer, sinon la proposition de l'IA.
     const hideAI = () => { if ($('plSuggest')) $('plSuggest').style.display = 'none'; if ($('plAdvice')) $('plAdvice').textContent = ''; };
@@ -644,7 +659,7 @@
             blocks.push({ t: c === 'cap' || c === 'ref' ? c : ({ H1: 'h1', H2: 'h2', H3: 'h3' })[el.tagName] || 'p', text: el.textContent });
           };
           [...$('plDoc').children].forEach(walk);
-          const res = await fetch('/.netlify/functions/exportWord', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await window.auth.currentUser.getIdToken() }, body: JSON.stringify({ blocks }) });
+          const res = await fetch('/.netlify/functions/exportWord', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await window.auth.currentUser.getIdToken() }, body: JSON.stringify({ blocks, style: { font: ($('plFont') || {}).value, size: +($('plSize') || {}).value, line: +($('plLine') || {}).value } }) });
           const d = await res.json().catch(() => ({}));
           if (!res.ok || !d.file) throw new Error(d.error || `erreur ${res.status}`);
           const a = document.createElement('a');
