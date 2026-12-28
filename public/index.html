@@ -2519,6 +2519,9 @@ em, i {
     </div>
 
     <div id="tab-settings" class="tab-content"><div class="card" style="max-width:640px;margin:0 auto 18px;">
+<div class="card-title">Mise en forme du Word (Proposer)</div>
+<div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:18px"><label>Police<br><select data-word="noriaWordFont"><option>Times New Roman</option><option>Arial</option><option>Calibri</option></select></label><label>Taille<br><select data-word="noriaWordSize"><option>11</option><option>12</option><option>13</option><option>14</option></select></label><label>Interligne<br><select data-word="noriaWordLine"><option value="1">Simple</option><option value="1.15">1,15</option><option value="1.5">1,5</option><option value="2">Double</option></select></label></div>
+<script>document.querySelectorAll('[data-word]').forEach(function(e){try{e.value=localStorage.getItem(e.dataset.word)||e.value}catch(x){}e.onchange=function(){try{localStorage.setItem(e.dataset.word,e.value)}catch(x){}}})</script>
 <div class="card-title">Apparence de l’application</div>
 <p id="couleursEtat" style="font-size:.85rem;color:var(--muted);margin-bottom:10px;"></p>
 <button type="button" class="btn btn-secondary" id="btnCouleurs"></button>
@@ -5906,6 +5909,6 @@ body.noria-guided-active #nav-section-etudiant,body.noria-guided-active #nav-sec
 
 <script src="/auto-group.js?v=2"></script>
 <script src="/classes.js?v=1"></script>
-<script src="/plan.js?v=34"></script><script src="/score.js?v=8"></script>
+<script src="/plan.js?v=36"></script><script src="/score.js?v=8"></script>
 </body>
 </html>

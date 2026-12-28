@@ -215,10 +215,11 @@
   const heading = el => { while (el && el.tagName !== 'H2') el = el.previousElementSibling; return el ? el.textContent : ''; };
   const TD = 'border:1px solid #c7d2e5;padding:4px 7px;color:#111;vertical-align:top;overflow-wrap:break-word;';
   // L'aperçu reprend les largeurs de colonnes, la police et la largeur de page (601 px = A4 sans marges) de l'export Word.
+  const isSig = (h, v) => /^p( ajusté)?$/i.test(String(h)) && (String(v).startsWith('<') || (/^0,\d+$/.test(String(v)) && +String(v).replace(',', '.') < 0.05));
   const table = (head, rows) => {
     const widths = columnWidths([head, ...rows]), total = widths.reduce((a, b) => a + b, 0);
     const align = j => `text-align:${j ? 'center' : 'left'}`;
-    return `<table style="border-collapse:collapse;table-layout:fixed;width:601px;font:10pt 'Times New Roman',serif"><colgroup>${widths.map(w => `<col style="width:${(100 * w / total).toFixed(2)}%">`).join('')}</colgroup><tr>${head.map((h, j) => `<th style="${TD}${align(j)};background:${colors().head};color:${colors().text}">${esc(h)}</th>`).join('')}</tr>${rows.map((r, i) => `<tr>${r.map((c, j) => `<td style="${TD}${align(j)};background:${i % 2 ? '#eef3fa' : '#fff'}">${esc(c)}</td>`).join('')}</tr>`).join('')}</table>`;
+    return `<table style="border-collapse:collapse;table-layout:fixed;width:601px;font:10pt 'Times New Roman',serif"><colgroup>${widths.map(w => `<col style="width:${(100 * w / total).toFixed(2)}%">`).join('')}</colgroup><tr>${head.map((h, j) => `<th style="${TD}${align(j)};background:${colors().head};color:${colors().text}">${esc(h)}</th>`).join('')}</tr>${rows.map((r, i) => `<tr>${r.map((c, j) => `<td${isSig(head[j], c) ? ' class="sig"' : ''} style="${TD}${align(j)};background:${i % 2 ? '#eef3fa' : '#fff'}${isSig(head[j], c) ? ';color:#c00000' : ''}">${esc(c)}</td>`).join('')}</tr>`).join('')}</table>`;
   };
 
   // ---------- références, discussion et conclusion ----------
@@ -666,7 +667,6 @@
       $('plDv').insertAdjacentHTML('afterend', `<p style="padding:8px;border-radius:8px;background:#dcfce7;color:#166534">Score créé, choisi comme variable dépendante : <b>${esc(target)}</b>. Vous pouvez en choisir une autre.</p>`);
     }
     $('plAI').insertAdjacentHTML('afterend', '<p style="font-size:.9em">La discussion, la conclusion et les recommandations sont rédigées seulement avec « Avec IA (chimis) ».</p>');
-    $('plGo').insertAdjacentHTML('beforebegin', `<fieldset style="margin:10px 0"><legend>Mise en forme du Word</legend><label>Police <select id="plFont"><option>Times New Roman</option><option>Arial</option><option>Calibri</option></select></label> <label>Taille <select id="plSize"><option>11</option><option selected>12</option><option>13</option><option>14</option></select></label> <label>Interligne <select id="plLine"><option value="1">Simple</option><option value="1.15">1,15</option><option value="1.5" selected>1,5</option><option value="2">Double</option></select></label></fieldset>`);
     $('plGo').insertAdjacentHTML('beforebegin', '<p style="padding:10px;border-radius:8px;background:#eff6ff;color:#1e3a8a">Word inclus dès Standard. Projets par an : Standard 1, Avancé 2, Professionnel 4, Premium 10 (Institution : 2 par compte). Jusqu’à 10 versions par projet. L’écran reste accessible sans ce droit.<br><b id="plQuota" role="status"></b></p>');
     quotaUI();
     refsUI();
@@ -701,14 +701,14 @@
         $('plDl').disabled = true;
         try {
           const blocks = [], walk = el => {
-            if (el.tagName === 'TABLE') return blocks.push({ t: 'table', rows: [...el.rows].map(r => [...r.cells].map(c => c.textContent)) });
+            if (el.tagName === 'TABLE') return blocks.push({ t: 'table', rows: [...el.rows].map(r => [...r.cells].map(c => c.textContent)), red: [...el.rows].flatMap((r, i) => [...r.cells].flatMap((c, j) => c.classList.contains('sig') ? [`${i}:${j}`] : [])) });
             if (el.tagName === 'IMG') return blocks.push({ t: 'img', data: el.getAttribute('src'), w: +el.getAttribute('width'), h: +el.getAttribute('height') });
             if (el.querySelector('table, img, p, h2, h3')) return [...el.children].forEach(walk);
             const c = el.getAttribute('class');
             blocks.push({ t: c === 'cap' || c === 'ref' ? c : ({ H1: 'h1', H2: 'h2', H3: 'h3' })[el.tagName] || 'p', text: el.textContent });
           };
           [...$('plDoc').children].forEach(walk);
-          const res = await fetch('/.netlify/functions/exportWord', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await window.auth.currentUser.getIdToken() }, body: JSON.stringify({ blocks, style: { font: ($('plFont') || {}).value, size: +($('plSize') || {}).value, line: +($('plLine') || {}).value } }) });
+          const res = await fetch('/.netlify/functions/exportWord', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await window.auth.currentUser.getIdToken() }, body: JSON.stringify({ blocks, style: (k => ({ font: k('noriaWordFont') || 'Times New Roman', size: +(k('noriaWordSize') || 11), line: +(k('noriaWordLine') || 1) }))(k => { try { return localStorage.getItem(k); } catch (e) { return null; } }) }) });
           const d = await res.json().catch(() => ({}));
           if (!res.ok || !d.file) throw new Error(d.error || `erreur ${res.status}`);
           quotaUI();
