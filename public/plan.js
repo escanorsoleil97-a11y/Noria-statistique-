@@ -213,8 +213,13 @@
 
   const signed = () => !!(window.auth && window.auth.currentUser);
   const heading = el => { while (el && el.tagName !== 'H2') el = el.previousElementSibling; return el ? el.textContent : ''; };
-  const TD = 'border:1px solid #c7d2e5;padding:5px 8px;color:#111;';
-  const table = (head, rows) => `<table style="border-collapse:collapse;width:100%"><tr>${head.map(h => `<th style="${TD}background:${colors().head};color:${colors().text}">${esc(h)}</th>`).join('')}</tr>${rows.map((r, i) => `<tr>${r.map((c, j) => `<td style="${TD}background:${i % 2 ? '#eef3fa' : '#fff'};text-align:${j ? 'center' : 'left'}">${esc(c)}</td>`).join('')}</tr>`).join('')}</table>`;
+  const TD = 'border:1px solid #c7d2e5;padding:4px 7px;color:#111;vertical-align:top;overflow-wrap:break-word;';
+  // L'aperçu reprend les largeurs de colonnes, la police et la largeur de page (601 px = A4 sans marges) de l'export Word.
+  const table = (head, rows) => {
+    const widths = columnWidths([head, ...rows]), total = widths.reduce((a, b) => a + b, 0);
+    const align = j => `text-align:${j ? 'center' : 'left'}`;
+    return `<table style="border-collapse:collapse;table-layout:fixed;width:601px;font:10pt 'Times New Roman',serif"><colgroup>${widths.map(w => `<col style="width:${(100 * w / total).toFixed(2)}%">`).join('')}</colgroup><tr>${head.map((h, j) => `<th style="${TD}${align(j)};background:${colors().head};color:${colors().text}">${esc(h)}</th>`).join('')}</tr>${rows.map((r, i) => `<tr>${r.map((c, j) => `<td style="${TD}${align(j)};background:${i % 2 ? '#eef3fa' : '#fff'}">${esc(c)}</td>`).join('')}</tr>`).join('')}</table>`;
+  };
 
   // ---------- références, discussion et conclusion ----------
   const uniqueRefs = list => { const seen = new Set(); return list.map(r => r.replace(/^\s*(\[?\d+\]?[.)]\s*|[-•]\s*)/, '').trim()).filter(r => { const doi = /10\.\d{4,9}\/\S+/.exec(r), k = doi ? doi[0].replace(/[.,;]+$/, '').toLowerCase() : r.toLowerCase().replace(/\W+/g, ''); if (!r || seen.has(k)) return false; seen.add(k); return true; }).sort((a, b) => a.localeCompare(b, 'fr')); };
@@ -491,6 +496,38 @@
     return html;
   }
 
+  // Largeur de chaque colonne (en twips) selon son contenu ; le total remplit la page A4 (9026).
+  // Sans ces largeurs, Word mobile, WPS et Google Docs écrasent les colonnes.
+  function columnWidths(rows, page = 9026) {
+    const n = Math.max(...rows.map(r => r.length));
+    const size = k => k * 105 + 240;
+    const cols = Array.from({ length: n }, (_, j) => {
+      const texts = rows.map(r => String(r[j] ?? ''));
+      const min = size(Math.min(16, Math.max(3, ...texts.flatMap(t => t.split(/\s+/)).map(w => w.length))));
+      return { min, want: Math.max(min, size(Math.min(40, Math.max(...texts.map(t => t.length))))) };
+    });
+    const min = cols.reduce((a, c) => a + c.min, 0), extra = cols.reduce((a, c) => a + c.want - c.min, 0);
+    const out = cols.map(c => Math.floor(min >= page ? page * c.min / min : extra > page - min ? c.min + (page - min) * (c.want - c.min) / extra : page * c.want / (min + extra)));
+    out[n - 1] += page - out.reduce((a, b) => a + b, 0);
+    return out;
+  }
+  if (typeof module !== 'undefined') module.exports.columnWidths = columnWidths;
+
+  // Un seul style pour l'aperçu et le fichier Word : page blanche, Times New Roman, titres à la couleur des tableaux.
+  const titleColor = () => colors().text === '#111111' ? '#111111' : colors().head;
+  const previewStyle = () => `<style>
+#plDoc{background:#fff;color:#111;width:601px;padding:16px;font:11pt/1.2 'Times New Roman',serif;text-align:left}
+#plDoc h1,#plDoc h2,#plDoc h3{font-family:'Times New Roman',serif !important;font-weight:700 !important;letter-spacing:0 !important;color:${titleColor()} !important;line-height:1.2;margin:6pt 0}
+#plDoc h1{font-size:18pt !important;text-align:center}
+#plDoc h2{font-size:14pt !important}
+#plDoc h3{font-size:12pt !important}
+#plDoc p{color:#111;margin:6pt 0;font-size:11pt;text-align:justify}
+#plDoc p.cap{text-align:center}
+#plDoc table{font-size:10pt;margin-bottom:12pt}
+#plDoc th,#plDoc td{font-size:10pt;letter-spacing:0;line-height:1.15;border:1px solid #c7d2e5;text-transform:none}
+#plDoc img{display:block;margin:0 auto;width:480px;height:auto;max-width:none}
+</style>`;
+
   // Convertit l'aperçu en vrai fichier .docx
   function toDocx(d, rootEl) {
     const out = [], line = { style: 'single', size: 4, color: 'C7D2E5' };
@@ -498,7 +535,8 @@
       const tag = el.tagName;
       if (tag === 'DIV') return [...el.children].forEach(walk);
       if (tag === 'TABLE') {
-        out.push(new d.Table({ width: { size: 100, type: d.WidthType.PERCENTAGE }, rows: [...el.querySelectorAll('tr')].map((r, i) => new d.TableRow({ tableHeader: i === 0, cantSplit: true, children: [...r.children].map((c, j) => new d.TableCell({ shading: { fill: i === 0 ? colors().head.slice(1) : i % 2 ? 'FFFFFF' : 'EEF3FA', type: 'clear', color: 'auto' }, borders: { top: line, bottom: line, left: line, right: line }, margins: { top: 60, bottom: 60, left: 100, right: 100 }, children: [new d.Paragraph({ alignment: j ? 'center' : 'left', children: [new d.TextRun({ text: c.textContent, bold: i === 0, color: i === 0 ? colors().text.slice(1) : '111111', size: 20 })] })] })) })) }), new d.Paragraph(''));
+        const grid = [...el.querySelectorAll('tr')].map(r => [...r.children]), widths = columnWidths(grid.map(r => r.map(c => c.textContent)));
+        out.push(new d.Table({ width: { size: widths.reduce((a, b) => a + b, 0), type: d.WidthType.DXA }, columnWidths: widths, layout: d.TableLayoutType.FIXED, rows: grid.map((r, i) => new d.TableRow({ tableHeader: i === 0, cantSplit: true, children: r.map((c, j) => new d.TableCell({ width: { size: widths[j], type: d.WidthType.DXA }, shading: { fill: i === 0 ? colors().head.slice(1) : i % 2 ? 'FFFFFF' : 'EEF3FA', type: 'clear', color: 'auto' }, borders: { top: line, bottom: line, left: line, right: line }, margins: { top: 60, bottom: 60, left: 100, right: 100 }, children: [new d.Paragraph({ keepNext: grid.length <= 30 && i < grid.length - 1, alignment: j ? 'center' : 'left', children: [new d.TextRun({ text: c.textContent, bold: i === 0, color: i === 0 ? colors().text.slice(1) : '111111', size: 20 })] })] })) })) }), new d.Paragraph(''));
         return;
       }
       const img = el.querySelector('img');
@@ -509,10 +547,11 @@
       }
       const cap = el.getAttribute('class') === 'cap';
       const heading = { H1: d.HeadingLevel.TITLE, H2: d.HeadingLevel.HEADING_1, H3: d.HeadingLevel.HEADING_2 }[tag];
-      out.push(new d.Paragraph({ heading, alignment: cap || tag === 'H1' ? 'center' : tag === 'P' ? 'both' : 'left', indent: el.getAttribute('class') === 'ref' ? { left: 720, hanging: 720 } : undefined, keepNext: cap, spacing: { before: 120, after: 120 }, children: [new d.TextRun({ text: el.textContent, bold: cap })] }));
+      out.push(new d.Paragraph({ heading, alignment: cap || tag === 'H1' ? 'center' : tag === 'P' ? 'both' : 'left', indent: el.getAttribute('class') === 'ref' ? { left: 720, hanging: 720 } : undefined, keepNext: cap, spacing: { before: 120, after: 120 }, children: [new d.TextRun({ text: el.textContent, bold: cap || !!heading })] }));
     };
     [...rootEl.children].forEach(walk);
-    return new d.Document({ sections: [{ children: out }] });
+    const font = 'Times New Roman', color = titleColor().slice(1), title = size => ({ run: { font, size, bold: true, color } });
+    return new d.Document({ styles: { default: { document: { run: { font, size: 22, color: '111111' } }, title: title(36), heading1: title(28), heading2: title(24) } }, sections: [{ children: out }] });
   }
   if (typeof module !== 'undefined') module.exports.toDocx = toDocx;
 
@@ -656,7 +695,7 @@
       const heads = [...document.querySelectorAll('.plHead')];
       const titles = Object.fromEntries(boxes.map((i, k) => [i.value, heads[k].value.trim() || 'Variables étudiées']));
       const left = COLS.map(v => v.name).filter(v => !(objs ? objs.some(o => o.v === v) : v === dv) && !factors.includes(v)).map(v => [v, usable.some(u => u.name === v) ? 'Non cochée' : 'Identifiant, texte libre ou plus de 8 modalités']);
-      $('plOut').innerHTML = `<button class="btn btn-secondary" id="plDl">Télécharger pour Word</button><div id="plDoc" style="overflow-x:auto">${document_(dv, factors, titles, level, objs)}</div>`;
+      $('plOut').innerHTML = `<button class="btn btn-secondary" id="plDl">Télécharger pour Word</button>${previewStyle()}<div style="overflow-x:auto"><div id="plDoc">${document_(dv, factors, titles, level, objs)}</div></div>`;
       const html = () => $('plDoc').innerHTML.replace(/ contenteditable="true"/g, '');
       $('plDl').onclick = async () => {
         $('plDl').disabled = true;
