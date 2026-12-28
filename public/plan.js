@@ -537,7 +537,7 @@
       if (tag === 'DIV') return [...el.children].forEach(walk);
       if (tag === 'TABLE') {
         const grid = [...el.querySelectorAll('tr')].map(r => [...r.children]), widths = columnWidths(grid.map(r => r.map(c => c.textContent)));
-        out.push(new d.Table({ width: { size: widths.reduce((a, b) => a + b, 0), type: d.WidthType.DXA }, columnWidths: widths, layout: d.TableLayoutType.FIXED, rows: grid.map((r, i) => new d.TableRow({ tableHeader: i === 0, cantSplit: true, children: r.map((c, j) => new d.TableCell({ width: { size: widths[j], type: d.WidthType.DXA }, shading: { fill: i === 0 ? colors().head.slice(1) : i % 2 ? 'FFFFFF' : 'EEF3FA', type: 'clear', color: 'auto' }, borders: { top: line, bottom: line, left: line, right: line }, margins: { top: 60, bottom: 60, left: 100, right: 100 }, children: [new d.Paragraph({ keepNext: grid.length <= 30 && i < grid.length - 1, alignment: j ? 'center' : 'left', children: [new d.TextRun({ text: c.textContent, bold: i === 0, color: i === 0 ? colors().text.slice(1) : '111111', size: 20 })] })] })) })) }), new d.Paragraph(''));
+        out.push(new d.Table({ width: { size: widths.reduce((a, b) => a + b, 0), type: d.WidthType.DXA }, columnWidths: widths, layout: d.TableLayoutType.FIXED, rows: grid.map((r, i) => new d.TableRow({ tableHeader: i === 0, cantSplit: true, children: r.map((c, j) => new d.TableCell({ width: { size: widths[j], type: d.WidthType.DXA }, shading: { fill: i === 0 ? colors().head.slice(1) : i % 2 ? 'FFFFFF' : 'EEF3FA', type: 'clear', color: 'auto' }, borders: { top: line, bottom: line, left: line, right: line }, margins: { top: 60, bottom: 60, left: 100, right: 100 }, children: [new d.Paragraph({ spacing: { line: 240 }, keepNext: grid.length <= 30 && i < grid.length - 1, alignment: j ? 'center' : 'left', children: [new d.TextRun({ text: c.textContent, bold: i === 0, color: i === 0 ? colors().text.slice(1) : c.classList.contains('sig') ? 'C00000' : '111111', size: 20 })] })] })) })) }), new d.Paragraph(''));
         return;
       }
       const img = el.querySelector('img');
@@ -551,8 +551,9 @@
       out.push(new d.Paragraph({ heading, alignment: cap || tag === 'H1' ? 'center' : tag === 'P' ? 'both' : 'left', indent: el.getAttribute('class') === 'ref' ? { left: 720, hanging: 720 } : undefined, keepNext: cap, spacing: { before: 120, after: 120 }, children: [new d.TextRun({ text: el.textContent, bold: cap || !!heading })] }));
     };
     [...rootEl.children].forEach(walk);
-    const font = 'Times New Roman', color = titleColor().slice(1), title = size => ({ run: { font, size, bold: true, color } });
-    return new d.Document({ styles: { default: { document: { run: { font, size: 22, color: '111111' } }, title: title(36), heading1: title(28), heading2: title(24) } }, sections: [{ children: out }] });
+    const pref = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+    const font = pref('noriaWordFont') || 'Times New Roman', size = (+pref('noriaWordSize') || 11) * 2, spacing = Math.round((+pref('noriaWordLine') || 1) * 240), color = titleColor().slice(1), title = size => ({ run: { font, size, bold: true, color } });
+    return new d.Document({ styles: { default: { document: { run: { font, size, color: '111111' }, paragraph: { spacing: { line: spacing } } }, title: title(36), heading1: title(28), heading2: title(24) } }, sections: [{ children: out }] });
   }
   if (typeof module !== 'undefined') module.exports.toDocx = toDocx;
 
@@ -708,12 +709,19 @@
             blocks.push({ t: c === 'cap' || c === 'ref' ? c : ({ H1: 'h1', H2: 'h2', H3: 'h3' })[el.tagName] || 'p', text: el.textContent });
           };
           [...$('plDoc').children].forEach(walk);
-          const res = await fetch('/.netlify/functions/exportWord', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await window.auth.currentUser.getIdToken() }, body: JSON.stringify({ blocks, style: (k => ({ head: colors().head, text: colors().text, font: k('noriaWordFont') || 'Times New Roman', size: +(k('noriaWordSize') || 11), line: +(k('noriaWordLine') || 1) }))(k => { try { return localStorage.getItem(k); } catch (e) { return null; } }) }) });
+          const res = await fetch('/.netlify/functions/exportWord', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await window.auth.currentUser.getIdToken() }, body: JSON.stringify({ blocks, style: (k => ({ color: titleColor(), head: colors().head, text: colors().text, font: k('noriaWordFont') || 'Times New Roman', size: +(k('noriaWordSize') || 11), line: +(k('noriaWordLine') || 1) }))(k => { try { return localStorage.getItem(k); } catch (e) { return null; } }) }) });
           const d = await res.json().catch(() => ({}));
           if (!res.ok || !d.file) throw new Error(d.error || `erreur ${res.status}`);
           quotaUI();
           const a = document.createElement('a');
-          a.href = URL.createObjectURL(new Blob([Uint8Array.from(atob(d.file), c => c.charCodeAt(0))], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }));
+          // Fonction serveur à jour (v: 2) : son fichier est utilisé. Sinon le navigateur met en forme.
+          if (d.v === 2) a.href = URL.createObjectURL(new Blob([Uint8Array.from(atob(d.file), c => c.charCodeAt(0))], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }));
+          else {
+            if (window.noriaLoadExportLibs) await window.noriaLoadExportLibs();
+            const lib = getDocxLib();
+            if (!lib) throw new Error('bibliothèque Word non chargée, vérifiez la connexion');
+            a.href = URL.createObjectURL(await lib.Packer.toBlob(toDocx(lib, $('plDoc'))));
+          }
           a.download = 'resultats.docx';
           a.click();
         } catch (e) { $('plMsg').textContent = 'Export Word impossible : ' + e.message; }

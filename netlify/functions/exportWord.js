@@ -35,10 +35,11 @@ function build(blocks, st = {}) {
   const font = ['Times New Roman', 'Arial', 'Calibri'].includes(st.font) ? st.font : 'Times New Roman';
   const size = [11, 12, 13, 14].includes(st.size) ? st.size : 12, line = [1, 1.15, 1.5, 2].includes(st.line) ? st.line : 1.5;
   const H = { h1: docx.HeadingLevel.TITLE, h2: docx.HeadingLevel.HEADING_1, h3: docx.HeadingLevel.HEADING_2 };
+  const color = /^#[0-9a-f]{6}$/i.test(st.color || '') ? st.color.slice(1) : '111111';
   const children = blocks.map(b => {
     if (b.t === 'table') return table(b.rows, st, size);
     if (b.t === 'img') return new docx.Paragraph({ alignment: 'center', children: [new docx.ImageRun({ data: Buffer.from(String(b.data).split(',')[1] || '', 'base64'), transformation: { width: Math.min(b.w || 450, 450), height: Math.round((b.h || 300) * Math.min(1, 450 / (b.w || 450))) } })] });
-    return new docx.Paragraph({ heading: H[b.t], alignment: b.t === 'cap' || b.t === 'h1' ? 'center' : b.t === 'p' ? 'both' : 'left', keepNext: b.t === 'cap', spacing: { before: 120, after: 120 }, indent: b.t === 'ref' ? { left: 720, hanging: 720 } : undefined, children: [new docx.TextRun({ text: String(b.text || ''), bold: b.t === 'cap' })] });
+    return new docx.Paragraph({ heading: H[b.t], alignment: b.t === 'cap' || b.t === 'h1' ? 'center' : b.t === 'p' ? 'both' : 'left', keepNext: b.t === 'cap', spacing: { before: 120, after: 120 }, indent: b.t === 'ref' ? { left: 720, hanging: 720 } : undefined, children: [new docx.TextRun({ text: String(b.text || ''), bold: b.t === 'cap' || !!H[b.t], color: H[b.t] ? color : '111111' })] });
   });
   return docx.Packer.toBuffer(new docx.Document({ styles: { default: { document: { run: { font, size: size * 2 }, paragraph: { spacing: { line: Math.round(line * 240) } } } } }, sections: [{ children }] }));
 }
@@ -65,7 +66,7 @@ exports.handler = async event => {
       return reply(200, { quota, remaining: Math.max(0, quota - used) });
     }
     const file = await build(blocks, style || {}); // avant de décompter : un échec ne coûte rien
-    if (sec.isAdmin(decoded)) return reply(200, { file: file.toString('base64') }); // admin : illimité
+    if (sec.isAdmin(decoded)) return reply(200, { file: file.toString('base64'), v: 2 }); // admin : illimité
     const db = admin.firestore(), ref = db.collection('wordProjects').doc(uid), now = Date.now();
     const key = words(blocks), version = hash(JSON.stringify(blocks.filter(b => b.t !== 'img')));
     const refused = await db.runTransaction(async tx => {
@@ -88,7 +89,7 @@ exports.handler = async event => {
       return null;
     });
     if (refused) return reply(403, { error: refused });
-    return reply(200, { file: file.toString('base64') });
+    return reply(200, { file: file.toString('base64'), v: 2 });
   } catch (e) {
     console.error('exportWord', e.message);
     return reply(500, { error: 'Le Word n’a pas pu être créé. Réessayez.' });
