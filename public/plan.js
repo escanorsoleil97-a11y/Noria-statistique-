@@ -412,7 +412,8 @@
         const xy = pairs.map(q => q.map(v => noriaParseNum(v))).filter(q => q.every(isFinite));
         if (xy.length < 4) return null;
         const c = spearman(xy.map(q => q[0]), xy.map(q => q[1]));
-        return isFinite(c.rho) ? { f, p: c.p, name: 'Spearman', head: ['Effectif', 'rho', 'p'], rows: [[c.n, fr(c.rho, 2), pv(c.p)]] } : null;
+        const force = Math.abs(c.rho) < .1 ? 'très faible' : Math.abs(c.rho) < .3 ? 'faible' : Math.abs(c.rho) < .5 ? 'modérée' : 'forte';
+        return isFinite(c.rho) ? { f, p: c.p, name: 'Spearman', mes: `rho = ${fr(c.rho, 2)}`, says: c.p < .05 ? ` La corrélation est ${force} (rho = ${fr(c.rho, 2)}) : ${dv} tend à ${c.rho > 0 ? 'augmenter' : 'diminuer'} quand ${f} augmente.` : ` rho = ${fr(c.rho, 2)}.`, head: ['Effectif', 'rho', 'p'], rows: [[c.n, fr(c.rho, 2), pv(c.p)]] } : null;
       }
       if (num(f) || num(dv)) {
         const gi = num(dv) ? 0 : 1, g = gi ? dv : f;
@@ -420,7 +421,8 @@
         if (groups.length < 2 || groups.length > 8) return null;
         const q = (x, k) => { const h = (x.length - 1) * k, i = Math.floor(h); return x[i] + (h - i) * ((x[i + 1] ?? x[i]) - x[i]); };
         const p = kruskal(groups.map(o => o.x));
-        return isFinite(p) ? { f, p, name: groups.length === 2 ? 'Mann-Whitney' : 'Kruskal-Wallis', head: ['Groupe', 'Effectif', 'Médiane [Q1 - Q3]'], rows: groups.map(o => [o.l, o.x.length, `${fr(q(o.x, .5))} [${fr(q(o.x, .25))} - ${fr(q(o.x, .75))}]`]) } : null;
+        const meds = groups.map(o => `${o.l} : ${fr(q(o.x, .5))}`).join(' ; ');
+        return isFinite(p) ? { f, p, name: groups.length === 2 ? 'Mann-Whitney' : 'Kruskal-Wallis', mes: `Médianes : ${meds}`, says: ` Médianes de ${num(dv) ? dv : f} selon ${g} : ${meds}.`, head: ['Groupe', 'Effectif', 'Médiane [Q1 - Q3]'], rows: groups.map(o => [o.l, o.x.length, `${fr(q(o.x, .5))} [${fr(q(o.x, .25))} - ${fr(q(o.x, .75))}]`]) } : null;
       }
       const L = levels(f).filter(l => pairs.some(q => q[0] === l)), D = levels(dv).filter(l => pairs.some(q => q[1] === l));
       if (L.length < 2 || D.length < 2 || L.length > 8 || D.length > 8) return null;
@@ -437,9 +439,16 @@
         ors = L.slice(1).map((l, i) => { const c = cells[i + 1], k = c.indexOf(' ['); return [`${l} / ${L[0]}`, c.slice(0, k), c.slice(k + 1)]; });
         extra = ` L’OR brut porte sur la réponse « ${D[e]} », avec « ${L[0]} » comme référence.${cells.some(c => c.endsWith('*')) ? ' * : case nulle corrigée (0,5).' : ''}`;
       }
-      return { f, p, weak, name, extra, ors, head, rows };
+      let mes = '-', says = '';
+      if (D.length > 2 && !weak) {
+        const R = t.map(r => r.reduce((a, b) => a + b, 0)), C = t[0].map((_, j) => t.reduce((a, r) => a + r[j], 0)), N = R.reduce((a, b) => a + b, 0);
+        const chi = t.reduce((a, r, i) => a + r.reduce((u, o, j) => { const e = R[i] * C[j] / N; return u + (e ? (o - e) ** 2 / e : 0); }, 0), 0);
+        const v = fr(Math.sqrt(chi / (N * (Math.min(R.length, C.length) - 1))), 2);
+        mes = `V de Cramér = ${v}`; says = ` V de Cramér = ${v}.`;
+      }
+      return { f, p, weak, name, mes, says, extra, ors, head, rows };
     };
-    const verdict = r => r.weak ? 'comporte des effectifs trop faibles pour conclure.' : `${r.p < .05 ? 'montre une association statistiquement significative' : 'ne montre pas d’association significative'} (${r.name}, p ${r.p < .001 ? '' : '= '}${pv(r.p)}).`;
+    const verdict = r => r.weak ? 'comporte des effectifs trop faibles pour conclure.' : `${r.p < .05 ? 'montre une association statistiquement significative' : 'ne montre pas d’association significative'} (${r.name}, p ${r.p < .001 ? '' : '= '}${pv(r.p)}).${r.says || ''}`;
     const all = factors, targets = (objs || []).map(o => o.v);
     factors = factors.filter(f => !targets.includes(f));
     const soc = factors.filter(f => socio.test(plain(f))), others = factors.filter(f => !soc.includes(f));
@@ -458,9 +467,13 @@
     part(`Facteurs associés à la variable « ${dv} »`);
     const hasOR = res.some(r => r.ors && r.ors.length), ref = D => hasOR ? ` L’OR brut porte sur la réponse « ${D} ».${res.some(r => (r.ors || []).some(o => o.join(' ').includes('*'))) ? ' * : case nulle corrigée (0,5).' : ''}` : '';
     const verdict_ = r => r.weak ? 'Effectifs insuffisants' : r.p < .05 ? 'Significatif' : 'Non significatif';
-    const recap = () => add(`Synthèse des associations avec ${dv}`, hasOR ? ['Facteur', 'Comparaison', 'OR brut', 'IC 95 %', 'p'] : ['Facteur', 'Test', 'p'], hasOR
+    const recapTable = () => add(`Synthèse des associations avec ${dv}`, hasOR ? ['Facteur', 'Comparaison', 'OR brut', 'IC 95 %', 'p'] : ['Facteur', 'Mesure', 'p'], hasOR
       ? res.flatMap(r => (r.ors && r.ors.length ? r.ors : [['-', '-', '-']]).map((o, i) => [i ? '' : r.f, ...o, i ? '' : r.weak ? '-' : pv(r.p)]))
-      : res.map(r => [r.f, r.name, r.weak ? '-' : pv(r.p)]), `résume les croisements : ${res.filter(r => !r.weak && r.p < .05).map(r => r.f).join(', ') || 'aucun facteur'} ${res.filter(r => !r.weak && r.p < .05).length > 1 ? 'sont associés' : 'est associé'} à ${dv}.${ref(levels(dv).find(d => /^(oui|yes)$/.test(plain(d))) || levels(dv)[1])}`);
+      : res.map(r => [r.f, r.mes || '-', r.weak ? '-' : pv(r.p)]), `résume les croisements : ${res.filter(r => !r.weak && r.p < .05).map(r => r.f).join(', ') || 'aucun facteur'} ${res.filter(r => !r.weak && r.p < .05).length > 1 ? 'sont associés' : 'est associé'} à ${dv}.${ref(levels(dv).find(d => /^(oui|yes)$/.test(plain(d))) || levels(dv)[1])}`);
+    const recap = () => {
+      recapTable();
+      if (!hasOR) html += `<p><i>Tests utilisés : ${esc([...new Set(res.map(r => r.name))].map(n => `${n} (${res.filter(r => r.name === n).map(r => r.f).join(', ')})`).join(' ; '))}.</i></p>`;
+    };
     if (bts) recap();
     else { const top2 = res.filter(x => !x.weak && x.p < .05 && x.rows && x.rows.length <= 4).sort((a, b) => a.p - b.p).slice(0, (FIGS[level] || FIGS.master)[1]); res.forEach(r => { sub(`${r.f} et ${dv}`); add(`${dv} selon ${r.f}`, r.head, r.rows, verdict(r) + (r.extra || '')); const names = (r.head || []).filter(t => / n \(%\)$/.test(t)).map(t => t.replace(/ n \(%\)$/, '')); if (top2.includes(r) && names.length >= 2 && names.length <= 4 && r.rows.length <= 4) grouped(`${dv} selon ${r.f}`, names, r.rows, `compare les pourcentages de ${dv} selon ${r.f}.`); }); if (long) { sub('Synthèse'); recap(); } }
       adjusted(factors);
