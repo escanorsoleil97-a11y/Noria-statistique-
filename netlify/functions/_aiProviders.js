@@ -283,42 +283,7 @@ async function cascade(prompt, o = {}) {
   throw err;
 }
 
-/**
- * Cascade avec un plafond de temps PAR fournisseur, pour qu'un fournisseur lent
- * ne consomme pas tout le budget. Chaque tentative est réellement annulée.
- * o: { order, budgetMs, caps: [ms du 1er, ms des suivants], maxTokens, accept(texte) }
- * accept renvoie la valeur exploitable, ou null/exception pour passer au suivant.
- */
-async function cappedCascade(prompt, o) {
-  let queue = o.order.filter(isProviderConfigured);
-  if (queue.length === 1) queue = [queue[0], queue[0]]; // un seul fournisseur : une seconde tentative
-  const t0 = Date.now();
-  const errors = [];
-  for (let i = 0; i < queue.length; i++) {
-    const left = o.budgetMs - (Date.now() - t0);
-    if (left < 900) break;
-    const hasOther = queue.slice(i + 1).some(p => p !== queue[i]);
-    const cap = o.caps[i === 0 ? 0 : 1];
-    const dl = deadline(hasOther ? Math.min(left, cap) : left);
-    let guard;
-    try {
-      // La course protège aussi si un appel ignore le signal d'annulation.
-      const text = await Promise.race([
-        callProvider(queue[i], prompt, { signal: dl.signal, maxTokens: o.maxTokens }),
-        new Promise((_, no) => { guard = setTimeout(() => no(timeoutError()), dl.remaining()); }),
-      ]);
-      const value = o.accept ? o.accept(text) : text;
-      if (value === null || value === undefined || value === '') throw new Error('réponse inexploitable');
-      return { value, provider: queue[i] };
-    } catch (e) {
-      errors.push(`${queue[i]}: ${String(e && e.message || e).slice(0, 160)}`);
-    } finally { clearTimeout(guard); dl.abort(); dl.cancel(); }
-  }
-  throw new Error(errors.join(' | ') || 'Aucun fournisseur IA disponible');
-}
-
 module.exports = {
-  cappedCascade,
   KEY_PREFIXES, PROVIDER_ORDER, ALL_PROVIDERS, collectKeys, providerKeys, isProviderConfigured,
   defaultModel, allowedModels, resolveModel, claudeFallbackModel,
   deadline, isTimeout, timeoutError, errCode, callProvider, cascade,
