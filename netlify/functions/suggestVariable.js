@@ -212,7 +212,7 @@ MÉTHODE, dans cet ordre :
 4. La compatibilité statistique ne change jamais le choix : si la bonne variable n'est pas du type attendu, propose-la quand même.
 5. Ne choisis jamais d'après une p-value, une association observée ou un résultat attendu. Exclus les identifiants, noms et horodatages.
 6. S'il y a plusieurs résultats possibles (plusieurs objectifs), prends celui de l'objectif principal, signale les autres dans la justification et mets "confiance": "faible".
-7. "justification" : 2 phrases très simples, sans jargon, pour un étudiant débutant : ce que l'étude cherche à savoir et pourquoi cette variable le mesure.
+7. "justification" : 2 phrases très simples, sans jargon, pour un étudiant débutant : ce que l'étude cherche à savoir et pourquoi cette variable le mesure. N'y cite aucun numéro de question ou de variable.
 
 JSON STRICT, aucun texte autour :
 {"variable_dependante":"NomExact ou null","confiance":"elevee ou faible","justification":"...","variables_independantes_suggerees":["Var1","Var2"]}`;

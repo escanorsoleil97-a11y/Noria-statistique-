@@ -178,9 +178,29 @@
   };
 
   // Onglet Méthodologie : même principe (l'IA propose, l'étudiant valide), en mots simples.
+  // Étude d’un « niveau » (accès, connaissances…) : on propose un score avant toute variable unique.
+  async function proposeScore(out, context) {
+    out.innerHTML = '<b>Votre étude demande un score.</b><br>Une seule question ne suffit pas à mesurer ce niveau.<div id="mtScores">⏳ Noria cherche les questions à additionner…</div><div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn btn-secondary" id="mtPick">Choisir les questions moi-même</button><button type="button" class="btn btn-secondary" id="mtKnow">Il y a des bonnes réponses</button><button type="button" class="btn btn-secondary" id="mtNot">Ce n’est pas un score</button></div>';
+    $('mtPick').onclick = () => root.noriaPrepareScore([], 'attitudes');
+    $('mtKnow').onclick = () => root.noriaStartScore();
+    $('mtNot').onclick = () => { notScore = true; root.proposeNoriaTargets(); };
+    const box = $('mtScores');
+    try {
+      let questions = root.noriaQuestions(context);
+      while (JSON.stringify(questions).length > 8000) questions = questions.slice(0, -1);
+      const res = await fetch('/.netlify/functions/scoreSheet', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await window.auth.currentUser.getIdToken() }, body: JSON.stringify({ theme: val('noriaStudyTheme').slice(0, 300), objectives: val('noriaSpecificObjectives').slice(0, 800), variables: questions }) });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok || !d.scores || !d.scores.length) throw new Error();
+      box.innerHTML = d.scores.map((x, i) => `<p><b>${esc(x.nom)}</b><br>${x.questions.map(q => esc(shortName(q))).join('<br>')}<br><button type="button" class="btn btn-primary" data-score="${i}">Vérifier ce score</button></p>`).join('');
+      box.querySelectorAll('[data-score]').forEach(b => { b.onclick = () => { const x = d.scores[+b.dataset.score]; root.noriaPrepareScore(x.questions, x.type, x.nom, x.negatives, x.corrige); }; });
+    } catch (e) { box.textContent = 'Pas de proposition automatique : choisissez les questions vous-même.'; }
+  }
+
   root.proposeNoriaTargets = async () => {
     const out = $('noriaTargetProposal');
     if (typeof DATA === 'undefined' || !DATA.length) { out.textContent = 'Importez d’abord votre fichier.'; return; }
+    const context = ['noriaStudyTheme', 'noriaGeneralObjective', 'noriaSpecificObjectives'].map(val).join(' ');
+    if (!notScore && wantsScore(context) && !Object.values(root.__noriaScores || {}).length && root.noriaQuestions && root.noriaQuestions().length > 1 && window.auth && window.auth.currentUser) return proposeScore(out, context);
     out.textContent = '⏳ Noria cherche la variable à étudier…';
     try {
       const d = await suggest('biv'), vd = d.variable_dependante;
@@ -189,12 +209,12 @@
         out.innerHTML = `<b>${d.statut === 'aucune' ? 'Noria n’a pas trouvé la bonne variable dans votre fichier.' : 'Noria ne peut pas proposer pour le moment.'}</b><br>${why}<br>Choisissez vous-même dans « Variable à étudier » ci-dessous, ou demandez à votre encadreur.`;
         return;
       }
-      out.innerHTML = `<b>Voulez-vous étudier : ${esc(vd)} ?</b><br>${why}${notes}${d.confiance !== 'elevee' ? '<br>⚠️ Noria n’est pas sûr : vérifiez avec votre encadreur.' : ''}<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn btn-primary" id="mtYes">Oui, c’est ça</button><button type="button" class="btn btn-secondary" id="mtNo">Non, je choisis moi-même</button></div>`;
+      out.innerHTML = `<b>Voulez-vous étudier : ${esc(shortName(vd))} ?</b><br>${why}${notes}${d.confiance !== 'elevee' ? '<br>⚠️ Noria n’est pas sûr : vérifiez avec votre encadreur.' : ''}<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn btn-primary" id="mtYes">Oui, c’est ça</button><button type="button" class="btn btn-secondary" id="mtNo">Non, je choisis moi-même</button></div>`;
       $('mtYes').onclick = () => {
         const y = $('nmaY');
         if (!y || ![...y.options].some(o => o.value === vd)) { out.textContent = 'Cette variable n’est plus dans votre fichier. Recommencez.'; return; }
         y.value = vd; window.NORIA_VD = vd; y.dispatchEvent(new Event('change', { bubbles: true }));
-        out.innerHTML = `✅ Variable à étudier : <b>${esc(vd)}</b>. Cliquez sur « Valider le cadrage et continuer ».`;
+        out.innerHTML = `✅ Variable à étudier : <b>${esc(shortName(vd))}</b>. Cliquez sur « Valider le cadrage et continuer ».`;
       };
       $('mtNo').onclick = () => { out.textContent = 'D’accord. Choisissez dans « Variable à étudier » ci-dessous.'; if ($('nmaY')) $('nmaY').focus(); };
     } catch (e) { out.textContent = e.message; }

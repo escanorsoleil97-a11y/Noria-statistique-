@@ -53,7 +53,17 @@ Réponds uniquement en JSON : {"items":[{"id":0,"text":"..."}]}`;
   const d = await credits.debit(uid, { cost: COST[mode], actionType: 'interpretation', purpose: 'direct' });
   if (!d.ok) return out(d.status || 402, { error: d.code === 'insufficient' ? 'Chimis insuffisants.' : (d.message || 'Débit impossible.') });
   try {
-    const r = await ai.cascade(prompt, { maxTokens: 1800, deadline: ai.deadline(Math.max(1000, 8000 - (Date.now() - t0))) });
+    // 25 s au total, 18 s au plus par fournisseur : si DeepSeek traîne, Groq prend le relais.
+    let r = null, last = null;
+    for (const p of ai.PROVIDER_ORDER.filter(ai.isProviderConfigured)) {
+      const left = 25000 - (Date.now() - t0);
+      if (left < 1500) break;
+      const dl = ai.deadline(Math.min(left, 18000));
+      try { r = { text: await ai.callProvider(p, prompt, { maxTokens: { master: 3000, doctorat: 4000 }[level] || 1800, signal: dl.signal }) }; break; }
+      catch (e) { last = e; console.error('writeResults', p, e.message); }
+      finally { dl.cancel(); }
+    }
+    if (!r) throw last || new Error('aucun fournisseur IA');
     const j = JSON.parse(r.text.slice(r.text.indexOf('{'), r.text.lastIndexOf('}') + 1));
     const good = (j.items || []).filter(x => { const src = items.find(i => i.id === x.id); return src && safe(x.text, src.text); });
     // Moins de la moitié des textes valides : la partie est remboursée.

@@ -168,8 +168,10 @@
     if (type === 'connaissances') choose({ q: cols, a: Object.fromEntries(Object.entries(key || {}).map(([c, v]) => [c, { good: [v], multi: false, group: '' }])) }); else grid({ q: cols, a: {}, p: {}, inv: inv || [], name: name || 'Score' });
     card.scrollIntoView();
   };
-  root.noriaQuestions = () => usable().map(n => { const o = options(n, true); return { n, o: o.map(x => x.slice(0, 60)), m: o.length < options(n).length }; }).filter(v => v.o.length > 1 && v.o.length <= 12).slice(0, 30);
+  // context (thème, objectifs) : les questions qui en reprennent les mots passent avant la limite de 30.
+  root.noriaQuestions = context => [...usable()].sort((a, b) => hits(b, context) - hits(a, context)).map(n => { const o = options(n, true); return { n, o: o.map(x => x.slice(0, 60)), m: o.length < options(n).length }; }).filter(v => v.o.length > 1 && v.o.length <= 12).slice(0, 30);
 
+  const hits = (name, context) => context ? [...new Set(norm(context).split(/[^a-z]+/).filter(w => w.length > 4))].filter(w => norm(name).includes(w.slice(0, 5))).length : 0;
   // ---------- attitudes et pratiques ----------
   function grid(S) {
     step('Quelles questions se notent ensemble ?', `<p>Choisissez des questions avec les mêmes réponses possibles.</p><div id="sc_q">${boxes(usable(), S.q)}</div><label>Nom du score</label><input id="sc_name" value="${h(S.name || 'Score pratiques')}">`,

@@ -26,9 +26,11 @@ const TEXT_COST = 5; // même coût que l'ancien actionType 'discussion' (Discus
 // On utilise donc un budget de temps global : chaque tentative reçoit le temps
 // qu'il reste, plafonné, et on arrête la cascade dès qu'il ne reste plus assez
 // de marge pour tenter un autre fournisseur.
-const HARD_DEADLINE_MS = (parseInt(process.env.AI_TIMEOUT_MS, 10) || 8000) + 1000;      // marge de sécurité sous la limite Netlify (auth + Firestore + réponse finale)
-const MAX_PER_PROVIDER_MS = HARD_DEADLINE_MS - 1000; // un seul fournisseur configuré (DeepSeek) : il reçoit tout le budget   // plafond par tentative, pour garder de la marge aux suivantes
-const MIN_ATTEMPT_MS = 900;         // sous ce seuil de temps restant, on arrête d'essayer d'autres providers
+// Netlify autorise 30 s aux fonctions synchrones : 25 s de budget, marge pour la réponse.
+const HARD_DEADLINE_MS = 25000;
+const MAX_PER_PROVIDER_MS = 18000; // DeepSeek laisse environ 6 s à Groq pour prendre le relais
+const MIN_ATTEMPT_MS = 900;
+const MAX_TOKENS = { master: 3500, doctorat: 4500 }; // autres niveaux : 2048
 async function withTimeout(promise, ms, label) {
   let timer;
   const timeout = new Promise((_, reject) => {
@@ -181,7 +183,7 @@ async function handleRequest(event, allowOrigin) {
     if (remaining < MIN_ATTEMPT_MS) break; // plus assez de budget pour tenter un autre fournisseur
     const attemptTimeout = Math.max(500, Math.min(remaining - 200, MAX_PER_PROVIDER_MS));
     try {
-      text = await withTimeout(step.call(prompt), attemptTimeout, step.provider);
+      text = await withTimeout(step.call(prompt, MAX_TOKENS[body.profile] || 2048), attemptTimeout, step.provider);
       if (text) break;
     } catch (e) {
       lastError = e;
@@ -304,14 +306,14 @@ function collectKeys(...prefixes) {
   return found;
 }
 
-async function callGroq(prompt) {
+async function callGroq(prompt, maxTok = 2048) {
   const keys = collectKeys('GROQ_KEY');
   if (!keys.length) throw new Error('Aucune GROQ_KEY configurée');
   return tryKeysInOrder(keys, async (key) => {
     const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
       headers: { 'Authorization': `Bearer ${key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: 'openai/gpt-oss-120b', messages: [{ role: 'user', content: prompt }], max_tokens: 2048 }),
+      body: JSON.stringify({ model: 'openai/gpt-oss-120b', messages: [{ role: 'user', content: prompt }], max_tokens: maxTok }),
     });
     const json = await res.json();
     if (!res.ok) throw new Error(json.error?.message || 'Erreur Groq');
@@ -319,14 +321,14 @@ async function callGroq(prompt) {
   });
 }
 
-async function callDeepSeek(prompt) {
+async function callDeepSeek(prompt, maxTok = 2048) {
   const keys = collectKeys('DEEPSEEK_KEY', 'DEEPSEEK_API_KEY');
   if (!keys.length) throw new Error('Aucune DEEPSEEK_KEY configurée');
   return tryKeysInOrder(keys, async (key) => {
     const res = await fetch('https://api.deepseek.com/chat/completions', {
       method: 'POST',
       headers: { 'Authorization': `Bearer ${key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: process.env.DEEPSEEK_MODEL || 'deepseek-v4-flash', messages: [{ role: 'user', content: prompt }], max_tokens: 2048, thinking: { type: 'disabled' } }),
+      body: JSON.stringify({ model: process.env.DEEPSEEK_MODEL || 'deepseek-v4-flash', messages: [{ role: 'user', content: prompt }], max_tokens: maxTok, thinking: { type: 'disabled' } }),
     });
     const json = await res.json();
     if (!res.ok) throw new Error(json.error?.message || 'Erreur DeepSeek');
@@ -334,7 +336,7 @@ async function callDeepSeek(prompt) {
   });
 }
 
-async function callGemini(prompt) {
+async function callGemini(prompt, maxTok = 2048) {
   // Accepte GEMINI_KEY_* (nom historique) ET GEMINI_API_KEY_* (nom
   // actuellement configuré sur Netlify), nombre de clés illimité.
   const keys = collectKeys('GEMINI_KEY', 'GEMINI_API_KEY');
@@ -343,7 +345,7 @@ async function callGemini(prompt) {
     const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=${key}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { maxOutputTokens: 2048 } }),
+      body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { maxOutputTokens: maxTok } }),
     });
     const json = await res.json();
     if (!res.ok) throw new Error(json.error?.message || 'Erreur Gemini');
@@ -351,14 +353,14 @@ async function callGemini(prompt) {
   });
 }
 
-async function callCerebras(prompt) {
+async function callCerebras(prompt, maxTok = 2048) {
   const keys = collectKeys('CEREBRAS_KEY');
   if (!keys.length) throw new Error('Aucune CEREBRAS_KEY configurée');
   return tryKeysInOrder(keys, async (key) => {
     const res = await fetch('https://api.cerebras.ai/v1/chat/completions', {
       method: 'POST',
       headers: { 'Authorization': `Bearer ${key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: 'openai/gpt-oss-120b', messages: [{ role: 'user', content: prompt }], max_tokens: 2048 }),
+      body: JSON.stringify({ model: 'openai/gpt-oss-120b', messages: [{ role: 'user', content: prompt }], max_tokens: maxTok }),
     });
     const json = await res.json();
     if (!res.ok) throw new Error(json.error?.message || 'Erreur Cerebras');
@@ -366,14 +368,14 @@ async function callCerebras(prompt) {
   });
 }
 
-async function callMistral(prompt) {
+async function callMistral(prompt, maxTok = 2048) {
   const keys = collectKeys('MISTRAL_KEY');
   if (!keys.length) throw new Error('Aucune MISTRAL_KEY configurée');
   return tryKeysInOrder(keys, async (key) => {
     const res = await fetch('https://api.mistral.ai/v1/chat/completions', {
       method: 'POST',
       headers: { 'Authorization': `Bearer ${key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: 'mistral-small-latest', messages: [{ role: 'user', content: prompt }], max_tokens: 2048 }),
+      body: JSON.stringify({ model: 'mistral-small-latest', messages: [{ role: 'user', content: prompt }], max_tokens: maxTok }),
     });
     const json = await res.json();
     if (!res.ok) throw new Error(json.error?.message || 'Erreur Mistral');
@@ -381,13 +383,13 @@ async function callMistral(prompt) {
   });
 }
 
-async function callClaude(prompt) {
+async function callClaude(prompt, maxTok = 2048) {
   const key = process.env.CLAUDE_KEY;
   if (!key) throw new Error('Aucune CLAUDE_KEY configurée');
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: 'claude-3-5-haiku-latest', max_tokens: 2048, messages: [{ role: 'user', content: prompt }] }),
+    body: JSON.stringify({ model: 'claude-3-5-haiku-latest', max_tokens: maxTok, messages: [{ role: 'user', content: prompt }] }),
   });
   const json = await res.json();
   if (!res.ok) throw new Error(json.error?.message || 'Erreur Claude');
