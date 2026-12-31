@@ -120,7 +120,7 @@
     const head = get('noriaTableColor', '#1f4e79'), bar = get('noriaFigureColor', '#1f4e79'), n = parseInt(head.slice(1), 16);
     return { head, bar, text: (n >> 16) * 0.299 + (n >> 8 & 255) * 0.587 + (n & 255) * 0.114 > 150 ? '#111111' : '#ffffff' };
   };
-  if (typeof module !== 'undefined') module.exports = { heading_, logistic, clean, chiP, chi2, kruskal, oddsRatio, rank, fisher, spearman };
+  if (typeof module !== 'undefined') module.exports = { shortName, synthesis, heading_, logistic, clean, chiP, chi2, kruskal, oddsRatio, rank, fisher, spearman };
   if (!root.document) return;
 
   // ---------- écran ----------
@@ -324,6 +324,22 @@
   root.__plExtractRefs = extractRefs; root.__plWants = wantsScore; root.__plCheck = wrongNumbers; root.__plRefs = uniqueRefs;
 
   const FIGS = { bts: [3, 0, 'BTS'], licence: [4, 1, 'Licence'], master: [5, 2, 'Master'], doctorat: [6, 3, 'Doctorat'] };
+  // Nom de colonne sans son numéro de question : « 3. Niveau d’instruction » → « Niveau d’instruction ».
+  function shortName(n) { return String(n).replace(/^\s*(?:Q\s*)?\d{1,3}\s*[.):\-]\s+/i, '').trim() || String(n); }
+  function stripNumbers(doc, names) {
+    const map = names.map(n => [n, shortName(n)]).filter(([a, b]) => a !== b).sort((a, b) => b[0].length - a[0].length);
+    const fix = t => map.reduce((x, [a, b]) => x.split(a).join(b), t);
+    const walker = document.createTreeWalker(doc, NodeFilter.SHOW_TEXT);
+    for (let node; (node = walker.nextNode());) node.nodeValue = fix(node.nodeValue);
+    doc.querySelectorAll('[data-d]').forEach(el => el.setAttribute('data-d', fix(el.getAttribute('data-d'))));
+  }
+  // Synthèse courte : les facteurs les plus nets seulement, le détail reste dans le tableau.
+  function synthesis(res, dv) {
+    const sig = res.filter(r => !r.weak && r.p < .05).sort((a, b) => a.p - b.p);
+    if (!sig.length) return `montre qu’aucun des ${res.length} facteurs étudiés n’est significativement associé à ${dv}`;
+    const names = sig.slice(0, 5).map(r => `« ${shortName(r.f)} »`).join(', ');
+    return `montre que ${sig.length} des ${res.length} facteurs étudiés ${sig.length > 1 ? 'sont significativement associés' : 'est significativement associé'} à ${dv}, ${sig.length > 5 ? 'notamment' : 'à savoir'} ${names}`;
+  }
   function document_(dv, factors, titles, level, objs) {
     const bts = level === 'bts', long = level === 'master' || level === 'doctorat';
     let n = 0, fig = 0, h2 = 0, h3 = 0, html = '';
@@ -469,7 +485,7 @@
     const verdict_ = r => r.weak ? 'Effectifs insuffisants' : r.p < .05 ? 'Significatif' : 'Non significatif';
     const recapTable = () => add(`Synthèse des associations avec ${dv}`, hasOR ? ['Facteur', 'Comparaison', 'OR brut', 'IC 95 %', 'p'] : ['Facteur', 'Mesure', 'p'], hasOR
       ? res.flatMap(r => (r.ors && r.ors.length ? r.ors : [['-', '-', '-']]).map((o, i) => [i ? '' : r.f, ...o, i ? '' : r.weak ? '-' : pv(r.p)]))
-      : res.map(r => [r.f, r.mes || '-', r.weak ? '-' : pv(r.p)]), `résume les croisements : ${res.filter(r => !r.weak && r.p < .05).map(r => r.f).join(', ') || 'aucun facteur'} ${res.filter(r => !r.weak && r.p < .05).length > 1 ? 'sont associés' : 'est associé'} à ${dv}.${ref(levels(dv).find(d => /^(oui|yes)$/.test(plain(d))) || levels(dv)[1])}`);
+      : res.map(r => [r.f, r.mes || '-', r.weak ? '-' : pv(r.p)]), `${synthesis(res, dv)}.${ref(levels(dv).find(d => /^(oui|yes)$/.test(plain(d))) || levels(dv)[1])}`);
     const recap = () => {
       recapTable();
       if (!hasOR) html += `<p><i>Tests utilisés : ${esc([...new Set(res.map(r => r.name))].map(n => `${n} (${res.filter(r => r.name === n).map(r => r.f).join(', ')})`).join(' ; '))}.</i></p>`;
@@ -710,6 +726,7 @@
       const titles = Object.fromEntries(boxes.map((i, k) => [i.value, heads[k].value.trim() || 'Variables étudiées']));
       const left = COLS.map(v => v.name).filter(v => !(objs ? objs.some(o => o.v === v) : v === dv) && !factors.includes(v)).map(v => [v, usable.some(u => u.name === v) ? 'Non cochée' : 'Identifiant, texte libre ou plus de 8 modalités']);
       $('plOut').innerHTML = `<button class="btn btn-secondary" id="plDl">Télécharger pour Word</button>${previewStyle()}<div style="overflow-x:auto"><div id="plDoc">${document_(dv, factors, titles, level, objs)}</div></div>`;
+      stripNumbers($('plDoc'), COLS.map(c => c.name));
       const html = () => $('plDoc').innerHTML.replace(/ contenteditable="true"/g, '');
       $('plDl').onclick = async () => {
         $('plDl').disabled = true;
@@ -757,7 +774,9 @@
           const items = blocks.slice(k, k + size).map((el, i) => ({ id: k + i, text: 'Grand titre : ' + heading(el) + '\n' + el.querySelector('b').textContent + '\n' + (el.getAttribute('data-d') || '') + '\n' + [...el.querySelectorAll('tr')].map(r => [...r.cells].map(x => x.textContent).join(' | ')).join('\n') + '\n' + el.querySelector('.it').textContent }));
           const res = await fetch('/.netlify/functions/writeResults', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify({ mode, level, theme: val('noriaStudyTheme'), items }) });
           if (!res.ok) { error = (await res.json().catch(() => ({}))).error || `Erreur serveur ${res.status}`; continue; }
-          (await res.json()).items.forEach(x => { blocks[x.id].querySelector('.it').textContent += ' ' + x.text; done++; });
+          (await res.json()).items.forEach(x => { const it = blocks[x.id].querySelector('.it'), ref = (it.textContent.match(/tableau (\d+)/i) || [])[1];
+            // Le texte de l’IA remplace la phrase automatique (plus de récitation en double).
+            it.textContent = !ref || new RegExp(`tableau\\s+${ref}\\b`, 'i').test(x.text) ? x.text : `${x.text} (tableau ${ref})`; done++; });
         }
       } catch (e) { error = e.message; }
       $('plMsg').textContent = (error ? `Problème : ${error} ` : '') + `${done} texte(s) rédigé(s) par l’IA sur ${blocks.length}. ${done < blocks.length ? 'Les autres gardent la phrase automatique. ' : ''}Relisez avant d’exporter.`;

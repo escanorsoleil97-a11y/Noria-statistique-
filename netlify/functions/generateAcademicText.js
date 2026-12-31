@@ -205,11 +205,19 @@ async function handleRequest(event, allowOrigin) {
 }
 
 // ── CONSTRUCTION DES PROMPTS (portage exact depuis le client) ────────────────
+const LEVEL_STYLE = {
+  bts: 'Niveau BTS : phrases courtes, vocabulaire simple, chaque terme statistique expliqué, peu de chiffres.',
+  licence: 'Niveau Licence : clair et structuré, résultats principaux interprétés sans jargon inutile.',
+  master: 'Niveau Master : analyse critique, force des associations, comparaison, biais et limites.',
+  doctorat: 'Niveau Doctorat : discussion approfondie (mécanismes plausibles, confusion, validité interne et externe, implications).',
+};
+const EXPERT = 'Écris comme un épidémiologiste expérimenté : interprète au lieu de réciter, regroupe les résultats par thème, ne cite que les chiffres qui portent l’argument, sans numéro de question ni nom de colonne recopié tel quel.';
+
 function buildDiscussionPrompt(b) {
   const { theme, objectif, results, paras = 4, wMin = 300, wMax = 400, profile = 'master', structureLabel = '', hasRefs, refStyle, references } = b;
   const themeCtx = theme ? `Thème : "${theme}".` : 'Étude statistique générale.';
   const objectifCtx = objectif ? `Objectif principal de l'étude : "${objectif}".` : '';
-  const profileLabel = { master: 'Mémoire de Master (normes CAMES/Afrique francophone)', article: 'Article scientifique international (IMRaD)', rapport: 'Rapport court praticien' }[profile] || 'Mémoire';
+  const profileLabel = { bts: 'mémoire de BTS', licence: 'mémoire de Licence', doctorat: 'thèse de Doctorat', master: 'Mémoire de Master (normes CAMES/Afrique francophone)', article: 'Article scientifique international (IMRaD)', rapport: 'Rapport court praticien' }[profile] || 'Mémoire';
 
   const refsList = Array.isArray(references) ? references : [];
   const refsBlock = hasRefs && refsList.length ? `\n\nRÉFÉRENCES DISPONIBLES (citations réelles fournies — à utiliser, ne pas en inventer d'autres) :\n${refsList.join('\n')}` : '';
@@ -232,8 +240,8 @@ CONSIGNES STRICTES — RESPECTE-LES TOUTES SANS EXCEPTION :
 ${objectifCtx ? `0. Structure ta discussion de façon à répondre explicitement à l'objectif principal énoncé ci-dessus, comme le ferait un chercheur expérimenté qui referme la boucle entre objectif et résultats.\n` : ''}1. Exactement ${paras} paragraphe${paras > 1 ? 's' : ''} selon cette structure : ${structureLabel}
 2. Sépare CHAQUE paragraphe par une ligne complètement vide (un saut de ligne double). Ne jamais enchaîner deux paragraphes sur la même ligne ou sans ligne vide entre eux.
 3. LONGUEUR TOTALE : MINIMUM ${wMin} mots et MAXIMUM ${wMax} mots. NE DÉPASSE PAS ${wMax} MOTS. Compte tes mots avant de terminer.
-4. Chaque argument DOIT citer les chiffres réels de l'étude. NE PAS inventer de données.
-5. OBLIGATOIRE : pour chaque résultat statistique cité (Chi², t-test, ANOVA, corrélation, régression), mentionne systématiquement la p-value exacte (ex. « p = 0,013 » ou « p < 0,001 ») ET la force d'association quand elle est disponible dans les résultats fournis (V de Cramér, r/ρ, g de Hedges, η², R²). Ne te contente jamais de dire qu'un résultat est « significatif » sans donner sa p-value.
+4. Appuie chaque argument sur les chiffres réels les plus importants. NE PAS inventer de données. ${EXPERT} ${LEVEL_STYLE[profile] || ''}
+5. Pour chaque résultat statistique que tu choisis de citer (Chi², t-test, ANOVA, corrélation, régression), mentionne systématiquement la p-value exacte (ex. « p = 0,013 » ou « p < 0,001 ») ET la force d'association quand elle est disponible dans les résultats fournis (V de Cramér, r/ρ, g de Hedges, η², R²). Ne te contente jamais de dire qu'un résultat est « significatif » sans donner sa p-value.
 ${citationRule}
 7. AUCUN titre, AUCUN sous-titre, AUCUN numéro dans le texte — texte fluide uniquement.
 8. AUCUN markdown : ni **, ni ##, ni *, ni tirets.
@@ -243,7 +251,7 @@ ${citationRule}
 function buildConclusionPrompt(b) {
   const { theme, results, discussionText = '', paras = 3, wMin = 200, wMax = 250, recoCount = 5, recoTarget = 'auto', profile = 'master', structureLabel = '' } = b;
   const themeCtx = theme ? `Thème : "${theme}".` : 'Étude statistique.';
-  const profileLabel = { master: 'Mémoire de Master (CAMES)', article: 'Article scientifique (IMRaD)', rapport: 'Rapport court' }[profile] || 'Mémoire';
+  const profileLabel = { bts: 'mémoire de BTS', licence: 'mémoire de Licence', doctorat: 'thèse de Doctorat', master: 'Mémoire de Master (CAMES)', article: 'Article scientifique (IMRaD)', rapport: 'Rapport court' }[profile] || 'Mémoire';
   const targetLabel = { auto: 'selon le thème de l\'étude', decideurs: 'décideurs et gestionnaires', praticiens: 'praticiens et cliniciens', chercheurs: 'chercheurs et académiques', politiques: 'acteurs des politiques publiques' }[recoTarget] || 'selon le thème';
 
   return `Tu es un chercheur expert. Rédige en français académique une CONCLUSION et des RECOMMANDATIONS pour un ${profileLabel}.
@@ -262,7 +270,8 @@ CONSIGNES STRICTES — RESPECTE-LES TOUTES SANS EXCEPTION :
 4. Après les paragraphes de conclusion, écris sur une ligne seule le mot RECOMMANDATIONS, puis exactement ${recoCount} recommandations numérotées (1. 2. 3…), concrètes, directement issues des résultats, adressées aux ${targetLabel}. Les recommandations doivent être clairement séparées de la conclusion.
 5. AUCUN autre titre ni sous-titre — texte fluide pour les paragraphes de conclusion (seule la ligne RECOMMANDATIONS est autorisée).
 6. AUCUN markdown : ni **, ni ##, ni *.
-7. Commence directement sans introduction du type "Voici la conclusion...".`.trim();
+7. ${EXPERT} ${LEVEL_STYLE[profile] || ''}
+8. Commence directement sans introduction du type "Voici la conclusion...".`.trim();
 }
 
 // ── APPELS PROVIDERS (portage depuis proxy.js) ───────────────────────────────
