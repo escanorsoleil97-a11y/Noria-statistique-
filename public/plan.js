@@ -371,14 +371,16 @@
     const figure = (title, rows, text) => {
       // 2 modalités : anneau ; modalités ordonnées : barres verticales ; sinon barres horizontales triées.
       const ordered = rows.length <= 6 && rows.every(r => /\d|^(aucun|primaire|secondaire|sup[ée]rieur|faible|moyen|bon|[ée]lev[ée]|jamais|rarement|parfois|souvent|toujours|tout à fait|pas du tout|pas d|d['’]accord|ni d)/i.test(String(r[0])));
-      const kind = rows.length === 2 ? 'pie' : ordered ? 'col' : 'bar', shown = kind === 'bar' ? [...rows].sort((a, b) => b[1] - a[1]) : rows;
+      // Secteurs : 2 ou 3 modalités. Libellés longs : barres horizontales (ordre conservé si ordonnées).
+      const long = rows.some(r => String(r[0]).length > 18), kind = rows.length === 2 || (rows.length === 3 && !ordered) ? 'pie' : ordered && !long ? 'col' : 'bar';
+      const shown = kind === 'bar' && !ordered ? [...rows].sort((a, b) => b[1] - a[1]) : rows;
       const c = document.createElement('canvas');
       c.width = 600; c.height = kind === 'pie' ? 240 : kind === 'col' ? 300 : 44 * rows.length + 12;
       const g = c.getContext('2d'), max = Math.max(...rows.map(r => r[1])), label = r => `${r[1]} (${r[2]} %)`;
       g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.font = '15px Arial';
       const paint = (i, fn) => { g.fillStyle = colors().bar; g.globalAlpha = i % 2 ? 0.55 : 1; fn(); g.globalAlpha = 1; };
       if (kind === 'pie') {
-        const total = rows[0][1] + rows[1][1]; let from = -Math.PI / 2;
+        const total = rows.reduce((a, r) => a + r[1], 0); let from = -Math.PI / 2;
         rows.forEach((r, i) => { const to = from + 2 * Math.PI * r[1] / total; paint(i, () => { g.beginPath(); g.arc(130, 120, 100, from, to); g.arc(130, 120, 55, to, from, true); g.fill(); g.fillRect(270, 85 + 40 * i, 18, 18); }); g.fillStyle = '#111'; g.fillText(`${String(r[0]).slice(0, 22)} : ${label(r)}`, 298, 100 + 40 * i); from = to; });
       } else if (kind === 'col') {
         const step = 600 / rows.length; g.textAlign = 'center';
@@ -388,10 +390,11 @@
     };
     const histogram = name => {
       const x = col(name).map(v => noriaParseNum(v)).filter(isFinite), lo = Math.min(...x), hi = Math.max(...x);
-      if (x.length < 10 || hi === lo) return;
+      if (x.length < 10 || hi === lo) return false;
       const w = (hi - lo) / 6, f1 = v => fr(v, Number.isInteger(w) ? 0 : 1);
       const rows = [0, 1, 2, 3, 4, 5].map(i => { const k = x.filter(v => Math.min(5, Math.floor((v - lo) / w)) === i).length; return [`${f1(lo + i * w)}-${f1(lo + (i + 1) * w)}`, k, fr(100 * k / x.length)]; });
       figure(`Distribution de ${name}`, rows, `montre la distribution de ${name} sur ${x.length} observations (de ${fr(lo)} à ${fr(hi)}).`);
+      return true;
     };
     const grouped = (title, names, table, text) => {
       const c = document.createElement('canvas'); c.width = 600; c.height = 310;
@@ -411,7 +414,7 @@
     // Une variable = un tableau OU une figure, jamais les deux.
     const picked = [...document.querySelectorAll('.plFig')].filter(e => e.checked).map(e => e.value);
     let descFigs = 0;
-    const wantFig = (name, f) => f.rows.length >= 2 && (document.querySelector('.plFig') ? picked.includes(name) : true) && descFigs < (FIGS[level] || FIGS.master)[0] && ++descFigs > 0;
+    const wantFig = (name, f) => f.rows.length >= 2 && (document.querySelector('.plFig') ? picked.includes(name) : descFigs++ < (FIGS[level] || FIGS.master)[0]);
     // Questions ayant les mêmes réponses : un seul tableau.
     const section = (names, title) => {
       const groups = new Map();
@@ -426,9 +429,9 @@
     };
     const describe = name => {
       sub(name);
-      if (num(name)) { const q = stats(name); add(`Description de ${name}`, ['Effectif', 'Moyenne ± écart-type', 'Minimum', 'Maximum'], [[q.n, `${fr(q.m)} ± ${fr(q.sd)}`, fr(q.min), fr(q.max)]], `indique une moyenne de ${fr(q.m)} ± ${fr(q.sd)}.`); return; }
+      if (num(name)) { if (picked.includes(name) && histogram(name)) return; const q = stats(name); add(`Description de ${name}`, ['Effectif', 'Moyenne ± écart-type', 'Minimum', 'Maximum'], [[q.n, `${fr(q.m)} ± ${fr(q.sd)}`, fr(q.min), fr(q.max)]], `indique une moyenne de ${fr(q.m)} ± ${fr(q.sd)}.`); return; }
       const f = freq(name);
-      if (wantFig(name, f) && f.rows.length <= 4) figure(`Répartition selon ${name}`, f.rows, `montre ${main(f.rows)}.`);
+      if (wantFig(name, f)) figure(`Répartition selon ${name}`, f.rows, `montre ${main(f.rows)}.`);
       else add(`Répartition selon ${name}`, ['Modalité', 'Effectif', 'Pourcentage'], f.rows.concat([['Total', f.total, '100,0']]), `montre ${main(f.rows)}.`);
     };
     // Un seul tableau récapitulatif pour les caractéristiques de la population.
@@ -491,7 +494,7 @@
     const heads = [...new Set(others.map(f => titles[f]))];
     html += `<h1>${esc(val('noriaStudyTheme') || 'Résultats de l’étude')}</h1>`;
     if (level === 'doctorat') { part('Analyse statistique'); html += '<p contenteditable="true">Les variables qualitatives sont décrites par leurs effectifs et pourcentages, les variables quantitatives par la moyenne et l’écart-type. Les associations sont étudiées par le Khi-deux ou le test exact de Fisher, les tests de Mann-Whitney ou de Kruskal-Wallis et la corrélation de Spearman. Le seuil de signification est de 5 %.</p>'; }
-    if (soc.length) { part('Caractéristiques des participants'); profile(soc); }
+    if (soc.length) { part('Caractéristiques des participants'); const drawn = soc.filter(v => picked.includes(v) && (num(v) ? histogram(v) : freq(v).rows.length >= 2 && (figure(`Répartition selon ${v}`, freq(v).rows, `montre ${main(freq(v).rows)}.`), true))); const rest = soc.filter(v => !drawn.includes(v)); if (rest.length) profile(rest); }
     if (heads.length) { part('Description des variables étudiées'); heads.forEach(h => { sub(h); const k = h3, mark = html.length; section(others.filter(f => titles[f] === h), h); h3 = k; html = html.slice(0, mark) + html.slice(mark).replace(/<h3[^>]*>[\s\S]*?<\/h3>/g, ''); }); }
     const block = (title, factors, links) => {
     part(title);
@@ -706,9 +709,22 @@
     const preFig = () => {
       const [max, cmp, name] = FIGS[$('plMode').value] || FIGS.master;
       $('plFigInfo').textContent = `${name} : jusqu’à ${max} figures descriptives, ${cmp} comparaison(s) et la figure de la variable dépendante. Cochez « Figure » pour choisir ; suivez le guide de votre école.`;
+      if (figTouched) return warnFig();
       document.querySelectorAll('.plFig').forEach(e => { e.checked = false; });
       [...document.querySelectorAll('.plFig')].map(e => { const x = DATA.map(r => r[e.value]).filter(v => !noriaIsMissing(v)), c = {}; x.forEach(v => c[v] = (c[v] || 0) + 1); const n = Object.values(c); return { e, score: n.length >= 2 && n.length <= 5 && x.length > DATA.length * .7 ? -n.reduce((a, k) => a + k / x.length * Math.log(k / x.length), 0) / Math.log(n.length) : 0 }; }).filter(o => o.score).sort((a, b) => b.score - a.score).slice(0, max).forEach(o => o.e.checked = true);
     };
+    let figTouched = false;
+    const warnFig = () => {
+      const max = (FIGS[$('plMode').value] || FIGS.master)[0], k = document.querySelectorAll('.plFig:checked').length;
+      if (k > max) $('plFigInfo').textContent += ` ⚠️ ${k} figures cochées : toutes seront produites, au-delà des ${max} conseillées.`;
+    };
+    document.querySelectorAll('.plFig').forEach(e => e.addEventListener('change', () => {
+      figTouched = true;
+      // Une figure cochée inclut automatiquement la variable.
+      const v = [...document.querySelectorAll('.plVar')].find(x => x.value === e.value);
+      if (e.checked && v && !v.checked) v.click();
+      preFig();
+    }));
     $('plMode').addEventListener('change', preFig); preFig();
     // Reprend le dernier score créé comme variable dépendante (classe d'abord).
     const made = Object.values(root.__noriaScores || {}).pop(), target = made && (root.__noriaPrefer === 'num' ? [made.score] : [made.level, `${made.score} (classe)`, made.score]).find(x => x && [...$('plDv').options].some(o => o.value === x));
