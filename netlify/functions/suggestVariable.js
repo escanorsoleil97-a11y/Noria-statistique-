@@ -8,6 +8,7 @@
 
 const admin = require('firebase-admin');
 const _secRL = require('./_security');
+const { cappedCascade } = require('./_aiProviders');
 if (!admin.apps.length) {
   const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
   admin.initializeApp({ credential: admin.credential.cert(serviceAccount) });
@@ -15,6 +16,7 @@ if (!admin.apps.length) {
 const db = admin.firestore();
 
 exports.handler = async (event) => {
+const _t0 = Date.now(); // le budget inclut l'authentification et les quotas
 const _origin = (event.headers && (event.headers.origin || event.headers.Origin)) || '';
   const _allowed = [process.env.SITE_ORIGIN, process.env.URL, process.env.DEPLOY_URL, process.env.DEPLOY_PRIME_URL,
     'https://stat-analyse-pro.netlify.app','https://pstat-pro-all.netlify.app','https://statanalyse-pro.netlify.app','https://noria-education.pages.dev','https://noria-statistique.pages.dev','https://noria-statistique.netlify.app']
@@ -88,35 +90,23 @@ const _origin = (event.headers && (event.headers.origin || event.headers.Origin)
   const nomsValides = new Set(variableNames);
   const parsedVars = parseVars(String(varsExactes));
 
-  const _t0 = Date.now();
-  const DEADLINE_MS = (parseInt(process.env.AI_TIMEOUT_MS, 10) || 8000) + 1000;
-  const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
-  async function runCascadeOnce() {
-    const cascade = [callDeepSeek, callCerebras, callGroq, callGemini, callMistral, callClaude];
-    let lastErr = null;
-    for (const call of cascade) {
-      const remaining = DEADLINE_MS - (Date.now() - _t0);
-      if (remaining < 1500) break; // plus assez de marge : aucune proposition
-      try {
-        const text = await withTimeout(call(prompt), remaining - 300);
-        const clean = text.replace(/```json|```/g, '').trim();
-        const match = clean.match(/\{[\s\S]*\}/);
-        if (!match) throw new Error('Pas de JSON trouvé dans la réponse');
-        return JSON.parse(match[0]);
-      } catch (e) { lastErr = e; }
-    }
-    throw lastErr || new Error('Aucun fournisseur IA disponible.');
-  }
-
   try {
     // Aucun repli lexical : sans réponse fiable de l'IA, on ne propose rien et
     // l'utilisateur choisit lui-même.
     const usable = (r) => r && (r.variable_dependante === null || nomsValides.has(r.variable_dependante));
     let result = null;
-    try { result = await runCascadeOnce(); } catch (e) { result = null; }
-    if (result && !usable(result)) {
-      try { result = await runCascadeOnce(); } catch (e) { result = null; }
-    }
+    try {
+      const out = await cappedCascade(prompt, {
+        // Détermination des variables : Gemini d'abord.
+        order: ['gemini', 'groq', 'deepseek', 'cerebras', 'mistral', 'claude'],
+        budgetMs: (parseInt(process.env.AI_TIMEOUT_MS, 10) || 8000) + 1000 - (Date.now() - _t0),
+        caps: [4500, 2500],
+        maxTokens: 2048,
+        accept: (text) => { const r = JSON.parse(text.match(/\{[\s\S]*\}/)[0]); return usable(r) ? r : null; },
+      });
+      result = out.value;
+      console.log('suggestVariable — fournisseur :', out.provider);
+    } catch (e) { console.error('suggestVariable — IA :', e.message); }
 
     const reply = (data) => ({ statusCode: 200, headers, body: JSON.stringify(Object.assign({
       variable_dependante: null, justification: '', variables_independantes_suggerees: [], avertissements: [], needType,
@@ -216,124 +206,4 @@ MÉTHODE, dans cet ordre :
 
 JSON STRICT, aucun texte autour :
 {"variable_dependante":"NomExact ou null","confiance":"elevee ou faible","justification":"...","variables_independantes_suggerees":["Var1","Var2"]}`;
-}
-
-// ── APPELS PROVIDERS (identiques à generateAcademicText.js) ──────────────────
-// Essaie chaque clé DANS L'ORDRE (1, 2, 3...) et passe à la suivante
-// uniquement en cas d'échec (clé invalide, quota épuisé, rate limit).
-async function tryKeysInOrder(keys, callFn) {
-  if (!keys.length) throw new Error('NO_KEY');
-  let lastErr;
-  for (const key of keys) {
-    try { return await callFn(key); } catch (err) { lastErr = err; }
-  }
-  throw lastErr;
-}
-
-// Scanne dynamiquement TOUTES les variables d'env correspondant à un préfixe
-// donné (ex. "GROQ_KEY") — nombre de clés illimité (GROQ_KEY_1 ... GROQ_KEY_N).
-function collectKeys(...prefixes) {
-  const found = [];
-  for (const prefix of prefixes) {
-    const numbered = [];
-    for (const [envName, value] of Object.entries(process.env)) {
-      if (!value) continue;
-      const m = envName.match(new RegExp(`^${prefix}_(\\d+)$`));
-      if (m) numbered.push([parseInt(m[1], 10), value]);
-    }
-    numbered.sort((a, b) => a[0] - b[0]);
-    for (const [, value] of numbered) found.push(value);
-    if (process.env[prefix]) found.push(...String(process.env[prefix]).split(',').map(s => s.trim()).filter(Boolean));
-  }
-  return found;
-}
-
-async function callGroq(prompt) {
-  const keys = collectKeys('GROQ_KEY');
-  if (!keys.length) throw new Error('Aucune GROQ_KEY configurée');
-  return tryKeysInOrder(keys, async (key) => {
-    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      headers: { 'Authorization': `Bearer ${key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: 'openai/gpt-oss-120b', messages: [{ role: 'user', content: prompt }], max_tokens: 1024 }),
-    });
-    const json = await res.json();
-    if (!res.ok) throw new Error(json.error?.message || 'Erreur Groq');
-    return json.choices[0].message.content;
-  });
-}
-
-async function callDeepSeek(prompt) {
-  const keys = collectKeys('DEEPSEEK_KEY', 'DEEPSEEK_API_KEY');
-  if (!keys.length) throw new Error('Aucune DEEPSEEK_KEY configurée');
-  return tryKeysInOrder(keys, async (key) => {
-    const res = await fetch('https://api.deepseek.com/chat/completions', {
-      method: 'POST',
-      headers: { 'Authorization': `Bearer ${key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: process.env.DEEPSEEK_MODEL || 'deepseek-v4-flash', messages: [{ role: 'user', content: prompt }], max_tokens: 1024, thinking: { type: 'disabled' } }),
-    });
-    const json = await res.json();
-    if (!res.ok) throw new Error(json.error?.message || 'Erreur DeepSeek');
-    return json.choices[0].message.content;
-  });
-}
-
-async function callGemini(prompt) {
-  // Accepte GEMINI_KEY_* (nom historique) ET GEMINI_API_KEY_* (nom
-  // actuellement configuré sur Netlify), nombre de clés illimité.
-  const keys = collectKeys('GEMINI_KEY', 'GEMINI_API_KEY');
-  if (!keys.length) throw new Error('Aucune GEMINI_KEY configurée');
-  return tryKeysInOrder(keys, async (key) => {
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=${key}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { maxOutputTokens: 1024 } }),
-    });
-    const json = await res.json();
-    if (!res.ok) throw new Error(json.error?.message || 'Erreur Gemini');
-    return json.candidates[0].content.parts[0].text;
-  });
-}
-
-async function callCerebras(prompt) {
-  const keys = collectKeys('CEREBRAS_KEY');
-  if (!keys.length) throw new Error('Aucune CEREBRAS_KEY configurée');
-  return tryKeysInOrder(keys, async (key) => {
-    const res = await fetch('https://api.cerebras.ai/v1/chat/completions', {
-      method: 'POST',
-      headers: { 'Authorization': `Bearer ${key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: 'openai/gpt-oss-120b', messages: [{ role: 'user', content: prompt }], max_tokens: 1024 }),
-    });
-    const json = await res.json();
-    if (!res.ok) throw new Error(json.error?.message || 'Erreur Cerebras');
-    return json.choices[0].message.content;
-  });
-}
-
-async function callMistral(prompt) {
-  const keys = collectKeys('MISTRAL_KEY');
-  if (!keys.length) throw new Error('Aucune MISTRAL_KEY configurée');
-  return tryKeysInOrder(keys, async (key) => {
-    const res = await fetch('https://api.mistral.ai/v1/chat/completions', {
-      method: 'POST',
-      headers: { 'Authorization': `Bearer ${key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: 'mistral-small-latest', messages: [{ role: 'user', content: prompt }], max_tokens: 1024 }),
-    });
-    const json = await res.json();
-    if (!res.ok) throw new Error(json.error?.message || 'Erreur Mistral');
-    return json.choices[0].message.content;
-  });
-}
-
-async function callClaude(prompt) {
-  const key = process.env.CLAUDE_KEY;
-  if (!key) throw new Error('Aucune CLAUDE_KEY configurée');
-  const res = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: 'claude-3-5-haiku-latest', max_tokens: 1024, messages: [{ role: 'user', content: prompt }] }),
-  });
-  const json = await res.json();
-  if (!res.ok) throw new Error(json.error?.message || 'Erreur Claude');
-  return json.content[0].text;
 }
